@@ -73,7 +73,9 @@
     <input id="dia" type="date">
     <div id="resumen"></div>
     <div id="regs"></div>
-    <button id="expDia">Exportar este día (CSV)</button>
+    <input id="mes" type="month">
+    <button id="expMes">Reporte mensual en Excel (.xlsx)</button>
+    <button id="expDia" class="sec">Exportar este día (CSV)</button>
     <button id="expTodo" class="sec">Exportar todos los registros (CSV)</button>
   </div>
 
@@ -103,13 +105,14 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/dist/face-api.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
 const MODELOS = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/';
 const UMBRAL = 0.55, MUESTRAS = 5;
 const dormir = ms => new Promise(r => setTimeout(r, ms));
 const $ = id => document.getElementById(id);
 const v = $('v'), c = $('c'), msg = $('msg'), info = $('info');
-const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
+const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 });
 let db, personas = [], vista = 'servicio', muestras = [], ocupado = false;
 
 /* ---- Base de datos local (IndexedDB) ---- */
@@ -175,6 +178,28 @@ function pintarHorarios() {
 }
 pintarHorarios();
 
+/* ---- Cámara estable ---- */
+let reiniciando = false, ultimoT = -1;
+async function abrirCamara() {
+  if (v.srcObject) v.srcObject.getTracks().forEach(t => t.stop());
+  v.srcObject = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+  await v.play();
+}
+async function pedirPantalla() { try { await navigator.wakeLock.request('screen'); } catch (e) {} }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { pedirPantalla(); if (v.srcObject) v.play().catch(() => {}); } });
+setInterval(async () => {
+  if (!v.srcObject || reiniciando || document.visibilityState !== 'visible') return;
+  if (vista !== 'servicio' && vista !== 'inscribir') return;
+  const t = v.srcObject.getVideoTracks()[0];
+  const parado = !t || t.readyState === 'ended' || v.paused || v.currentTime === ultimoT;
+  ultimoT = v.currentTime;
+  if (!parado) return;
+  reiniciando = true;
+  try { await abrirCamara(); await pedirPantalla(); } catch (e) { info.textContent = 'Error de cámara: ' + e.message; }
+  reiniciando = false;
+}, 4000);
+
 /* ---- Inicio ---- */
 $('go').addEventListener('click', async () => {
   $('go').hidden = true;
@@ -189,10 +214,7 @@ $('go').addEventListener('click', async () => {
     try { await navigator.storage.persist(); } catch (e) {}
     await faceapi.tf.ready();
     msg.textContent = 'Abriendo cámara…';
-    v.srcObject = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
-    await v.play();
-    try { await navigator.wakeLock.request('screen'); } catch (e) {}
+    await abrirCamara(); await pedirPantalla();
     c.width = v.videoWidth; c.height = v.videoHeight;
     msg.textContent = 'Preparando…';
     try { const w = document.createElement('canvas'); w.width = w.height = 150; await faceapi.computeFaceDescriptor(w); } catch (e) {}
@@ -231,7 +253,7 @@ function mostrar(nueva) {
   $('pPersonas').hidden = vista !== 'personas';
   $('pAjustes').hidden = vista !== 'ajustes';
   $('pReportes').hidden = vista !== 'reportes';
-  if (vista === 'reportes') { $('dia').value = $('dia').value || fechaDe(new Date()); pintarReporte(); }
+  if (vista === 'reportes') { $('dia').value = $('dia').value || fechaDe(new Date()); $('mes').value = $('mes').value || fechaDe(new Date()).slice(0, 7); pintarReporte(); }
   if (vista === 'inscribir') { msg.style.color = ''; msg.textContent = 'Escribe el nombre y toca Iniciar captura'; }
   if (vista === 'manual') { $('buscar').value = ''; $('manualMsg').textContent = ''; pintarBuscar(); }
 }
@@ -281,7 +303,7 @@ async function ciclo() {
           const r = await faceapi.detectSingleFace(v, opts).withFaceLandmarks().withFaceDescriptor();
           if (r) {
             const m = identificar(r.descriptor);
-            info.textContent = 'Distancia ' + (m.dist < 9 ? m.dist.toFixed(2) : '-') + ' · ' + Math.round(performance.now() - t0) + ' ms';
+            info.textContent = 'Distancia ' + (m.dist < 9 ? m.dist.toFixed(2) : '-') + ' · ' + Math.round(performance.now() - t0) + ' ms · ' + faceapi.tf.getBackend();
             if (m.p && m.dist < UMBRAL) {
               if (candidato === m.p.id) {
                 candidato = null;
@@ -340,14 +362,14 @@ function aCSV(regs) {
     .map(x => [x.fecha, x.hora, NOMBRES[x.comida], x.nombre, cod[x.personaId], x.manual ? 'Manual' : 'Facial'].map(csvCelda).join(';'));
   return ['Fecha;Hora;Comida;Nombre;Código;Método'].concat(filas).join('\r\n');
 }
-async function entregar(nombre, texto) {
-  const blob = new Blob(['\ufeff' + texto], { type: 'text/csv;charset=utf-8' });
+async function compartir(nombre, blob, tipo) {
   try {
-    const f = new File([blob], nombre, { type: 'text/csv' });
+    const f = new File([blob], nombre, { type: tipo });
     if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: nombre }); return; }
   } catch (e) { if (e.name === 'AbortError') return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre; a.click();
 }
+const entregar = (nombre, texto) => compartir(nombre, new Blob(['\ufeff' + texto], { type: 'text/csv;charset=utf-8' }), 'text/csv');
 async function pintarReporte() {
   const dia = $('dia').value || fechaDe(new Date());
   verRegs = (await pedir(tiendaReg('readonly').index('fecha').getAll(dia))).sort((a, b) => b.hora.localeCompare(a.hora));
@@ -455,6 +477,41 @@ $('expPers').addEventListener('click', () => {
   if (!personas.length) { alert('Aún no hay personas inscritas.'); return; }
   const filas = personas.slice().sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => [p.nombre, p.codigo].map(csvCelda).join(';'));
   entregar('comedor-personas-' + fechaDe(new Date()) + '.csv', ['Nombre;Código'].concat(filas).join('\r\n'));
+});
+
+/* ---- Reporte mensual en Excel ---- */
+$('expMes').addEventListener('click', async () => {
+  const mes = $('mes').value;
+  if (!mes) { alert('Elige un mes.'); return; }
+  if (typeof XLSX === 'undefined') { alert('No se pudo cargar el módulo de Excel. Revisa la conexión y recarga la página.'); return; }
+  const regs = await pedir(tiendaReg('readonly').index('fecha').getAll(IDBKeyRange.bound(mes + '-01', mes + '-31')));
+  if (!regs.length) { alert('No hay registros en ese mes.'); return; }
+  const [anio, m] = mes.split('-').map(Number), dias = new Date(anio, m, 0).getDate();
+  const cod = {}; personas.forEach(p => { cod[p.id] = p.codigo || ''; });
+  const ks = Object.keys(NOMBRES), suma = a => a.reduce((x, y) => x + y, 0);
+  const diario = [['Fecha', ...ks.map(k => NOMBRES[k]), 'Total']], tot = ks.map(() => 0);
+  for (let d = 1; d <= dias; d++) {
+    const f = mes + '-' + String(d).padStart(2, '0');
+    const n = ks.map(k => regs.filter(x => x.fecha === f && x.comida === k).length);
+    n.forEach((c, i) => { tot[i] += c; });
+    diario.push([f, ...n, suma(n)]);
+  }
+  diario.push(['TOTAL DEL MES', ...tot, suma(tot)]);
+  const pp = {};
+  regs.forEach(x => { const o = pp[x.personaId] = pp[x.personaId] || { nombre: x.nombre, n: ks.map(() => 0) }; o.n[ks.indexOf(x.comida)]++; });
+  const porPersona = [['Nombre', 'Código', ...ks.map(k => NOMBRES[k]), 'Total']].concat(
+    Object.keys(pp).map(id => [pp[id].nombre, cod[id] || '', ...pp[id].n, suma(pp[id].n)]).sort((a, b) => a[0].localeCompare(b[0])));
+  const detalle = [['Fecha', 'Hora', 'Comida', 'Nombre', 'Código', 'Método']].concat(
+    regs.slice().sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora))
+      .map(x => [x.fecha, x.hora, NOMBRES[x.comida], x.nombre, cod[x.personaId] || '', x.manual ? 'Manual' : 'Facial']));
+  const wb = XLSX.utils.book_new();
+  [['Resumen diario', diario, 0], ['Por persona', porPersona, 0], ['Detalle', detalle, 3]].forEach(([nombre, datos, anchaCol]) => {
+    const hoja = XLSX.utils.aoa_to_sheet(datos);
+    hoja['!cols'] = datos[0].map((_, i) => ({ wch: (i === anchaCol && nombre !== 'Resumen diario') ? 30 : 16 }));
+    XLSX.utils.book_append_sheet(wb, hoja, nombre);
+  });
+  const tipo = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  compartir('comedor-' + mes + '.xlsx', new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: tipo }), tipo);
 });
 
 /* ---- Lista y copia de seguridad ---- */
