@@ -6,63 +6,193 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Comedor - Registro facial</title>
 <style>
-  :root { --fondo:#0f2a22; --texto:#f3f7f4; --ok:#7be0a4; --aviso:#f2c14e; }
+  :root { --fondo:#0f2a22; --panel:#17382e; --texto:#f3f7f4; --ok:#7be0a4; --aviso:#f2c14e; }
   * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
   html,body { height:100%; margin:0; }
   body { background:var(--fondo); color:var(--texto); font:17px/1.4 -apple-system,system-ui,sans-serif;
          display:flex; flex-direction:column; padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom); }
-  #stage { position:relative; flex:1; min-height:0; margin-top:12px; border-radius:14px; overflow:hidden; background:#000; transform:scaleX(-1); }
+  nav { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-top:10px; }
+  nav button { padding:10px 4px; margin:0; background:var(--panel); color:var(--texto); font-weight:600; }
+  nav button.on { background:var(--ok); color:#0f2a22; }
+  #stage { position:relative; flex:1; min-height:120px; margin-top:12px; border-radius:14px; overflow:hidden; background:#000; transform:scaleX(-1); }
   video,canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
-  #msg { font-size:1.6rem; font-weight:700; text-align:center; margin:16px 0 4px; min-height:2.4em; }
-  #info { text-align:center; opacity:.7; font-size:.9rem; margin:0 0 12px; }
-  button { font:inherit; font-weight:700; width:100%; padding:16px; margin-bottom:16px; border:0; border-radius:12px; background:var(--ok); color:#0f2a22; }
-  button:focus-visible { outline:3px solid var(--texto); outline-offset:2px; }
-  button[hidden] { display:none; }
+  #msg { font-size:1.5rem; font-weight:700; text-align:center; margin:12px 0 2px; min-height:2.2em; }
+  #info { text-align:center; opacity:.7; font-size:.9rem; margin:0 0 8px; }
+  button { font:inherit; font-weight:700; width:100%; padding:14px; margin-bottom:12px; border:0; border-radius:12px; background:var(--ok); color:#0f2a22; }
+  button.sec { background:var(--panel); color:var(--texto); }
+  button:focus-visible, input:focus-visible { outline:3px solid var(--texto); outline-offset:2px; }
+  input { font:inherit; width:100%; padding:12px; margin-bottom:8px; border-radius:10px; border:1px solid #3d6b5a; background:var(--panel); color:var(--texto); }
+  #pPersonas { flex:1; overflow:auto; margin-top:12px; }
+  .fila { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid #2c5646; }
+  .fila div { flex:1; } .fila small { opacity:.7; }
+  .fila button { width:auto; margin:0; padding:8px 12px; background:var(--panel); color:var(--aviso); }
 </style>
 </head>
 <body>
+  <nav hidden id="nav">
+    <button data-v="servicio" class="on">Servicio</button>
+    <button data-v="inscribir">Inscribir</button>
+    <button data-v="personas">Personas</button>
+  </nav>
   <div id="stage"><video id="v" autoplay playsinline muted></video><canvas id="c"></canvas></div>
   <p id="msg" role="status">Toca para iniciar</p>
   <p id="info"></p>
   <button id="go">Iniciar cámara</button>
 
+  <div id="pInscribir" hidden>
+    <input id="nombre" placeholder="Nombre completo" autocomplete="off">
+    <input id="codigo" placeholder="Código o documento (opcional)" autocomplete="off">
+    <button id="cap">Capturar rostro (0/5)</button>
+  </div>
+
+  <div id="pPersonas" hidden>
+    <div id="lista"></div>
+    <button id="exp" class="sec">Exportar copia de seguridad</button>
+    <button id="imp" class="sec">Importar copia de seguridad</button>
+    <input id="archivo" type="file" accept=".json" hidden>
+  </div>
+
 <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/dist/face-api.js"></script>
 <script>
 const MODELOS = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/';
-const v = document.getElementById('v'), c = document.getElementById('c');
-const msg = document.getElementById('msg'), info = document.getElementById('info'), go = document.getElementById('go');
+const UMBRAL = 0.5, MUESTRAS = 5;
+const $ = id => document.getElementById(id);
+const v = $('v'), c = $('c'), msg = $('msg'), info = $('info');
+const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
+let db, personas = [], vista = 'servicio', muestras = [];
 
-go.addEventListener('click', async () => {
-  go.hidden = true;
+/* ---- Base de datos local (IndexedDB) ---- */
+const pedir = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+const tienda = modo => db.transaction('personas', modo).objectStore('personas');
+function abrirDB() {
+  return new Promise((ok, no) => {
+    const r = indexedDB.open('comedor', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('personas', { keyPath: 'id', autoIncrement: true });
+    r.onsuccess = () => { db = r.result; ok(); };
+    r.onerror = () => no(r.error);
+  });
+}
+async function cargar() { personas = await pedir(tienda('readonly').getAll()); pintarLista(); }
+
+/* ---- Inicio ---- */
+$('go').addEventListener('click', async () => {
+  $('go').hidden = true;
   try {
-    msg.textContent = 'Cargando modelo…';
-    await faceapi.nets.tinyFaceDetector.loadFromUri(MODELOS);
+    msg.textContent = 'Cargando modelos…';
+    await Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri(MODELOS),
+      faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODELOS),
+      faceapi.nets.faceRecognitionNet.loadFromUri(MODELOS)]);
+    await abrirDB(); await cargar();
+    try { await navigator.storage.persist(); } catch (e) {}
     msg.textContent = 'Abriendo cámara…';
     v.srcObject = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
     await v.play();
     try { await navigator.wakeLock.request('screen'); } catch (e) {}
     c.width = v.videoWidth; c.height = v.videoHeight;
-    detectar();
+    $('nav').hidden = false;
+    ciclo();
   } catch (e) {
-    msg.textContent = 'No se pudo abrir la cámara. Permite el acceso en Ajustes > Safari.';
-    go.hidden = false; go.textContent = 'Reintentar';
+    msg.textContent = 'No se pudo iniciar. Revisa el permiso de cámara en Ajustes > Safari.';
+    $('go').hidden = false; $('go').textContent = 'Reintentar';
   }
 });
 
-async function detectar() {
-  const t0 = performance.now();
-  const caras = await faceapi.detectAllFaces(v, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }));
-  const ctx = c.getContext('2d');
-  ctx.clearRect(0, 0, c.width, c.height);
-  ctx.lineWidth = 4; ctx.strokeStyle = '#7be0a4';
-  caras.forEach(r => ctx.strokeRect(r.box.x, r.box.y, r.box.width, r.box.height));
-  msg.style.color = caras.length === 1 ? 'var(--ok)' : caras.length > 1 ? 'var(--aviso)' : 'var(--texto)';
-  msg.textContent = caras.length === 0 ? 'Acércate y mira a la cámara'
-                  : caras.length === 1 ? 'Rostro detectado' : 'Pasa de a una persona';
-  info.textContent = 'Detección: ' + Math.round(performance.now() - t0) + ' ms';
-  setTimeout(detectar, 150);
+/* ---- Navegación ---- */
+document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => {
+  vista = b.dataset.v;
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+  const cam = vista !== 'personas';
+  $('stage').hidden = !cam; msg.hidden = !cam; info.hidden = !cam;
+  $('pInscribir').hidden = vista !== 'inscribir';
+  $('pPersonas').hidden = vista !== 'personas';
+  if (vista === 'inscribir') { muestras = []; actualizarCap(); msg.style.color = ''; msg.textContent = 'Mira a la cámara'; }
+}));
+
+/* ---- Detección y reconocimiento ---- */
+function identificar(d) {
+  let mejor = { dist: 9, p: null };
+  for (const p of personas) for (const m of p.descriptores) {
+    const dist = faceapi.euclideanDistance(d, m);
+    if (dist < mejor.dist) mejor = { dist, p };
+  }
+  return mejor;
 }
+async function ciclo() {
+  if (vista !== 'personas') {
+    const t0 = performance.now();
+    const base = faceapi.detectAllFaces(v, opts);
+    const caras = vista === 'servicio' ? await base.withFaceLandmarks(true).withFaceDescriptors() : await base;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.lineWidth = 4; ctx.strokeStyle = '#7be0a4';
+    caras.forEach(r => { const b = (r.detection || r).box; ctx.strokeRect(b.x, b.y, b.width, b.height); });
+    window.nCaras = caras.length;
+    if (vista === 'servicio') {
+      let texto = 'Acércate y mira a la cámara', color = '';
+      if (caras.length > 1) { texto = 'Pasa de a una persona'; color = 'var(--aviso)'; }
+      else if (caras.length === 1) {
+        const m = identificar(caras[0].descriptor);
+        if (m.p && m.dist < UMBRAL) { texto = m.p.nombre; color = 'var(--ok)'; }
+        else { texto = 'No reconocido'; color = 'var(--aviso)'; }
+        info.textContent = 'Distancia: ' + (m.dist < 9 ? m.dist.toFixed(2) : '-') + ' · ' + Math.round(performance.now() - t0) + ' ms';
+      }
+      msg.textContent = texto; msg.style.color = color;
+    }
+  }
+  setTimeout(ciclo, 150);
+}
+
+/* ---- Inscripción ---- */
+function actualizarCap() { $('cap').textContent = 'Capturar rostro (' + muestras.length + '/' + MUESTRAS + ')'; }
+$('cap').addEventListener('click', async () => {
+  const nombre = $('nombre').value.trim();
+  if (!nombre) { msg.style.color = 'var(--aviso)'; msg.textContent = 'Escribe el nombre primero'; return; }
+  const r = await faceapi.detectAllFaces(v, opts).withFaceLandmarks(true).withFaceDescriptors();
+  if (r.length !== 1) { msg.style.color = 'var(--aviso)'; msg.textContent = r.length ? 'Debe haber una sola persona' : 'No se ve ningún rostro'; return; }
+  muestras.push(Array.from(r[0].descriptor)); actualizarCap();
+  msg.style.color = ''; msg.textContent = 'Gira un poco la cabeza y captura de nuevo';
+  if (muestras.length === MUESTRAS) {
+    await pedir(tienda('readwrite').add({ nombre, codigo: $('codigo').value.trim(), descriptores: muestras }));
+    await cargar();
+    msg.style.color = 'var(--ok)'; msg.textContent = 'Guardado: ' + nombre;
+    muestras = []; actualizarCap(); $('nombre').value = ''; $('codigo').value = '';
+  }
+});
+
+/* ---- Lista y copia de seguridad ---- */
+function pintarLista() {
+  const l = $('lista'); l.textContent = '';
+  if (!personas.length) { l.textContent = 'Aún no hay personas inscritas.'; return; }
+  personas.forEach(p => {
+    const f = document.createElement('div'); f.className = 'fila';
+    const d = document.createElement('div');
+    d.textContent = p.nombre;
+    if (p.codigo) { const s = document.createElement('small'); s.textContent = ' ' + p.codigo; d.append(document.createElement('br'), s); }
+    const b = document.createElement('button'); b.textContent = 'Eliminar';
+    b.addEventListener('click', async () => {
+      if (!confirm('¿Eliminar a ' + p.nombre + '?')) return;
+      await pedir(tienda('readwrite').delete(p.id)); await cargar();
+    });
+    f.append(d, b); l.append(f);
+  });
+}
+$('exp').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(personas.map(({ nombre, codigo, descriptores }) => ({ nombre, codigo, descriptores })))], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = 'comedor-copia-' + new Date().toISOString().slice(0, 10) + '.json'; a.click();
+});
+$('imp').addEventListener('click', () => $('archivo').click());
+$('archivo').addEventListener('change', async e => {
+  try {
+    const datos = JSON.parse(await e.target.files[0].text());
+    for (const p of datos) await pedir(tienda('readwrite').add(p));
+    await cargar();
+  } catch (err) { alert('No se pudo importar ese archivo.'); }
+  e.target.value = '';
+});
 </script>
 </body>
 </html>
