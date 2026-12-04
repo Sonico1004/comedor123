@@ -12,8 +12,8 @@
   html,body { height:100%; margin:0; }
   body { background:var(--fondo); color:var(--texto); font:17px/1.4 -apple-system,system-ui,sans-serif;
          display:flex; flex-direction:column; padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom); }
-  nav { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-top:10px; }
-  nav button { padding:10px 4px; margin:0; background:var(--panel); color:var(--texto); font-weight:600; }
+  nav { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-top:10px; }
+  nav button { padding:10px 2px; margin:0; font-size:.88rem; background:var(--panel); color:var(--texto); font-weight:600; }
   nav button.on { background:var(--ok); color:#0f2a22; }
   #stage { position:relative; flex:1; min-height:120px; margin-top:12px; border-radius:14px; overflow:hidden; background:#000; transform:scaleX(-1); }
   video,canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
@@ -27,6 +27,8 @@
   .fila { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid #2c5646; }
   .fila div { flex:1; } .fila small { opacity:.7; }
   .fila button { width:auto; margin:0; padding:8px 12px; background:var(--panel); color:var(--aviso); }
+  #cuenta { text-align:center; font-weight:600; margin:0 0 2px; }
+  #pAjustes { margin-top:12px; }
 </style>
 </head>
 <body>
@@ -34,9 +36,11 @@
     <button data-v="servicio" class="on">Servicio</button>
     <button data-v="inscribir">Inscribir</button>
     <button data-v="personas">Personas</button>
+    <button data-v="ajustes">Ajustes</button>
   </nav>
   <div id="stage"><video id="v" autoplay playsinline muted></video><canvas id="c"></canvas></div>
   <p id="msg" role="status">Toca para iniciar</p>
+  <p id="cuenta"></p>
   <p id="info"></p>
   <button id="go">Iniciar cámara</button>
 
@@ -44,6 +48,11 @@
     <input id="nombre" placeholder="Nombre completo" autocomplete="off">
     <input id="codigo" placeholder="Código o documento (opcional)" autocomplete="off">
     <button id="cap">Iniciar captura (5 fotos)</button>
+  </div>
+
+  <div id="pAjustes" hidden>
+    <p>Hora de inicio y fin de cada comida:</p>
+    <div id="horarios"></div>
   </div>
 
   <div id="pPersonas" hidden>
@@ -65,27 +74,78 @@ let db, personas = [], vista = 'servicio', muestras = [], ocupado = false;
 
 /* ---- Base de datos local (IndexedDB) ---- */
 const pedir = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+const tiendaReg = modo => db.transaction('registros', modo).objectStore('registros');
 const tienda = modo => db.transaction('personas', modo).objectStore('personas');
 function abrirDB() {
   return new Promise((ok, no) => {
-    const r = indexedDB.open('comedor2', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('personas', { keyPath: 'id', autoIncrement: true });
+    const r = indexedDB.open('comedor2', 2);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      if (!d.objectStoreNames.contains('personas')) d.createObjectStore('personas', { keyPath: 'id', autoIncrement: true });
+      if (!d.objectStoreNames.contains('registros')) d.createObjectStore('registros', { keyPath: 'clave' }).createIndex('fecha', 'fecha');
+    };
     r.onsuccess = () => { db = r.result; ok(); };
     r.onerror = () => no(r.error);
   });
 }
 async function cargar() { personas = await pedir(tienda('readonly').getAll()); pintarLista(); }
 
+/* ---- Comidas y registros ---- */
+const NOMBRES = { desayuno: 'Desayuno', almuerzo: 'Almuerzo', cena: 'Cena' };
+let horarios = { desayuno: ['05:00', '10:00'], almuerzo: ['11:00', '15:00'], cena: ['17:30', '21:30'] };
+try { Object.assign(horarios, JSON.parse(localStorage.getItem('horarios') || '{}')); } catch (e) {}
+const aMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+const fechaDe = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+function comidaActual() {
+  const d = new Date(), min = d.getHours() * 60 + d.getMinutes();
+  return Object.keys(horarios).find(k => min >= aMin(horarios[k][0]) && min < aMin(horarios[k][1])) || null;
+}
+let hoy = [], fechaHoy = '', resultado = null, candidato = null, audio;
+async function cargarHoy() { fechaHoy = fechaDe(new Date()); hoy = await pedir(tiendaReg('readonly').index('fecha').getAll(fechaHoy)); }
+async function registrar(p, comida) {
+  const clave = p.id + '|' + fechaHoy + '|' + comida;
+  const previo = hoy.find(x => x.clave === clave);
+  if (previo) return { ok: false, previo };
+  const reg = { clave, personaId: p.id, nombre: p.nombre, fecha: fechaHoy, comida, hora: new Date().toTimeString().slice(0, 5) };
+  try { await pedir(tiendaReg('readwrite').add(reg)); } catch (e) { return { ok: false, previo: reg }; }
+  hoy.push(reg); return { ok: true, reg };
+}
+function pitar(ok) {
+  try {
+    const o = audio.createOscillator(), g = audio.createGain(); o.connect(g); g.connect(audio.destination);
+    o.frequency.value = ok ? 880 : 320; g.gain.value = 0.15; o.start(); o.stop(audio.currentTime + (ok ? 0.12 : 0.3));
+  } catch (e) {}
+}
+function pintarHorarios() {
+  const h = $('horarios'); h.textContent = '';
+  Object.keys(NOMBRES).forEach(k => {
+    const f = document.createElement('div'); f.className = 'fila';
+    const t = document.createElement('div'); t.textContent = NOMBRES[k];
+    const campo = i => {
+      const x = document.createElement('input'); x.type = 'time'; x.value = horarios[k][i]; x.style.width = '120px'; x.style.margin = '0';
+      x.addEventListener('change', () => {
+        if (!x.value) return;
+        horarios[k][i] = x.value;
+        try { localStorage.setItem('horarios', JSON.stringify(horarios)); } catch (e) {}
+      });
+      return x;
+    };
+    f.append(t, campo(0), campo(1)); h.append(f);
+  });
+}
+pintarHorarios();
+
 /* ---- Inicio ---- */
 $('go').addEventListener('click', async () => {
   $('go').hidden = true;
+  try { audio = new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) {}
   try {
     msg.textContent = 'Cargando modelos…';
     await Promise.all([
       faceapi.nets.tinyFaceDetector.loadFromUri(MODELOS),
       faceapi.nets.faceLandmark68Net.loadFromUri(MODELOS),
       faceapi.nets.faceRecognitionNet.loadFromUri(MODELOS)]);
-    await abrirDB(); await cargar();
+    await abrirDB(); await cargar(); await cargarHoy();
     try { await navigator.storage.persist(); } catch (e) {}
     await faceapi.tf.ready();
     msg.textContent = 'Abriendo cámara…';
@@ -108,10 +168,12 @@ $('go').addEventListener('click', async () => {
 document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => {
   vista = b.dataset.v;
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
-  const cam = vista !== 'personas';
+  const cam = vista === 'servicio' || vista === 'inscribir';
   $('stage').hidden = !cam; msg.hidden = !cam; info.hidden = !cam;
+  $('cuenta').hidden = vista !== 'servicio';
   $('pInscribir').hidden = vista !== 'inscribir';
   $('pPersonas').hidden = vista !== 'personas';
+  $('pAjustes').hidden = vista !== 'ajustes';
   if (vista === 'inscribir') { msg.style.color = ''; msg.textContent = 'Escribe el nombre y toca Iniciar captura'; }
 }));
 
@@ -125,7 +187,7 @@ function identificar(d) {
   return mejor;
 }
 async function ciclo() {
-  if (vista !== 'personas' && !ocupado) {
+  if ((vista === 'servicio' || vista === 'inscribir') && !ocupado) {
     try {
       const t0 = performance.now();
       const caras = await faceapi.detectAllFaces(v, opts);
@@ -134,17 +196,31 @@ async function ciclo() {
       ctx.lineWidth = 4; ctx.strokeStyle = '#7be0a4';
       caras.forEach(r => ctx.strokeRect(r.box.x, r.box.y, r.box.width, r.box.height));
       if (vista === 'servicio') {
+        if (fechaDe(new Date()) !== fechaHoy) await cargarHoy();
+        const comida = comidaActual();
+        $('cuenta').textContent = comida ? NOMBRES[comida] + ': ' + hoy.filter(x => x.comida === comida).length + ' registrados hoy' : 'Fuera del horario de comidas';
         let texto = 'Acércate y mira a la cámara', color = '';
-        if (caras.length > 1) { texto = 'Pasa de a una persona'; color = 'var(--aviso)'; }
+        if (resultado && Date.now() < resultado.hasta) { texto = resultado.texto; color = resultado.color; }
+        else if (caras.length > 1) { texto = 'Pasa de a una persona'; color = 'var(--aviso)'; candidato = null; }
         else if (caras.length === 1) {
           const r = await faceapi.detectSingleFace(v, opts).withFaceLandmarks().withFaceDescriptor();
           if (r) {
             const m = identificar(r.descriptor);
-            if (m.p && m.dist < UMBRAL) { texto = m.p.nombre; color = 'var(--ok)'; }
-            else { texto = 'No reconocido'; color = 'var(--aviso)'; }
-            info.textContent = 'Distancia ' + (m.dist < 9 ? m.dist.toFixed(2) : '-') + ' · ' + Math.round(performance.now() - t0) + ' ms · ' + faceapi.tf.getBackend();
+            info.textContent = 'Distancia ' + (m.dist < 9 ? m.dist.toFixed(2) : '-') + ' · ' + Math.round(performance.now() - t0) + ' ms';
+            if (m.p && m.dist < UMBRAL) {
+              if (candidato === m.p.id) {
+                candidato = null;
+                if (!comida) { texto = m.p.nombre + ': fuera de horario'; color = 'var(--aviso)'; pitar(false); }
+                else {
+                  const g = await registrar(m.p, comida);
+                  texto = g.ok ? m.p.nombre + ' ✓ ' + NOMBRES[comida] : 'Ya registrado: ' + m.p.nombre + ' (' + NOMBRES[comida] + ' ' + g.previo.hora + ')';
+                  color = g.ok ? 'var(--ok)' : 'var(--aviso)'; pitar(g.ok);
+                }
+                resultado = { texto, color, hasta: Date.now() + 2500 };
+              } else { candidato = m.p.id; texto = m.p.nombre + '…'; }
+            } else { candidato = null; texto = 'No reconocido'; color = 'var(--aviso)'; }
           }
-        }
+        } else { candidato = null; }
         msg.textContent = texto; msg.style.color = color;
       }
     } catch (e) { info.textContent = 'Error: ' + e.message; }
