@@ -148,7 +148,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
 const MODELOS = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/';
-const UMBRAL = 0.55, MUESTRAS = 5;
+const UMBRAL = 0.55, MUESTRAS = 5, DUP = 0.45;
 const dormir = ms => new Promise(r => setTimeout(r, ms));
 const $ = id => document.getElementById(id);
 const v = $('v'), c = $('c'), msg = $('msg'), info = $('info');
@@ -317,11 +317,14 @@ document.querySelectorAll('nav button').forEach(b => b.addEventListener('click',
 
 /* ---- Detección y reconocimiento ---- */
 function identificar(d) {
-  let mejor = { dist: 9, p: null };
-  for (const p of personas) for (const m of p.descriptores) {
-    const dist = faceapi.euclideanDistance(d, m);
-    if (dist < mejor.dist) mejor = { dist, p };
+  let mejor = { dist: 9, p: null }, segundo = 9;
+  for (const p of personas) {
+    let dp = 9;
+    for (const m of p.descriptores) dp = Math.min(dp, faceapi.euclideanDistance(d, m));
+    if (dp < mejor.dist) { segundo = mejor.dist; mejor = { dist: dp, p }; }
+    else if (dp < segundo) segundo = dp;
   }
+  mejor.segundo = segundo;
   return mejor;
 }
 async function ciclo() {
@@ -350,7 +353,9 @@ async function ciclo() {
           if (r) {
             const m = identificar(r.descriptor);
             info.textContent = 'Distancia ' + (m.dist < 9 ? m.dist.toFixed(2) : '-') + ' · ' + Math.round(performance.now() - t0) + ' ms · ' + faceapi.tf.getBackend();
-            if (m.p && m.dist < UMBRAL) {
+            if (m.p && m.dist < UMBRAL && m.segundo < UMBRAL && m.segundo - m.dist < 0.06) {
+              candidato = null; texto = 'Rostro duplicado: revisa Personas'; color = 'var(--aviso)';
+            } else if (m.p && m.dist < UMBRAL) {
               if (candidato === m.p.id) {
                 candidato = null;
                 if (!comida) { texto = m.p.nombre + ': fuera de horario'; color = 'var(--aviso)'; pitar(false); }
@@ -394,7 +399,9 @@ $('cap').addEventListener('click', async () => {
         await dormir(400);
       }
     }
+    const dup = muestras.length === MUESTRAS ? muestras.map(x => identificar(x)).filter(m => m.p).sort((a, b) => a.dist - b.dist)[0] : null;
     if (cancelar) { msg.style.color = ''; msg.textContent = 'Captura cancelada'; }
+    else if (dup && dup.dist < DUP) { msg.style.color = 'var(--aviso)'; msg.textContent = 'Ya inscrito como ' + dup.p.nombre; info.textContent = 'Distancia ' + dup.dist.toFixed(2); }
     else if (muestras.length === MUESTRAS) {
       await pedir(tienda('readwrite').add({ nombre, codigo: $('codigo').value.trim(), descriptores: muestras }));
       await cargar();
