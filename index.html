@@ -34,6 +34,11 @@
   #resumen { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-bottom:8px; }
   .caja { background:var(--panel); border-radius:10px; padding:8px 2px; text-align:center; font-size:.8rem; }
   .caja b { display:block; font-size:1.5rem; color:var(--ok); }
+  #pinCaja { position:fixed; inset:0; z-index:10; background:var(--fondo); display:flex; flex-direction:column; justify-content:center; padding:24px; }
+  #pinCaja p { font-size:1.2rem; font-weight:700; text-align:center; }
+  #pManual { flex:1; min-height:0; display:flex; flex-direction:column; margin-top:12px; }
+  #resultados { flex:1; overflow:auto; margin-bottom:8px; }
+  #manualMsg { font-weight:700; font-size:1.2rem; text-align:center; min-height:1.5em; margin:8px 0; }
 </style>
 </head>
 <body>
@@ -48,12 +53,20 @@
   <p id="msg" role="status">Toca para iniciar</p>
   <p id="cuenta"></p>
   <p id="info"></p>
+  <button id="btnManual" class="sec" hidden>Registro manual</button>
   <button id="go">Iniciar cámara</button>
 
   <div id="pInscribir" hidden>
     <input id="nombre" placeholder="Nombre completo" autocomplete="off">
     <input id="codigo" placeholder="Código o documento (opcional)" autocomplete="off">
     <button id="cap">Iniciar captura (5 fotos)</button>
+  </div>
+
+  <div id="pManual" hidden>
+    <input id="buscar" placeholder="Buscar por nombre o código" autocomplete="off">
+    <p id="manualMsg" role="status"></p>
+    <div id="resultados"></div>
+    <button id="cerrarManual" class="sec">Volver al servicio</button>
   </div>
 
   <div id="pReportes" hidden>
@@ -67,14 +80,27 @@
   <div id="pAjustes" hidden>
     <p>Hora de inicio y fin de cada comida:</p>
     <div id="horarios"></div>
+    <label class="fila"><div>Exigir prueba de vida (parpadear o girar la cabeza)</div>
+      <input id="vida" type="checkbox" style="width:28px;height:28px;margin:0;padding:0"></label>
+    <p id="pinEstado"></p>
+    <button id="pinCambiar" class="sec">Crear o cambiar PIN</button>
+    <button id="pinQuitar" class="sec">Quitar PIN</button>
   </div>
 
   <div id="pPersonas" hidden>
     <div id="lista"></div>
+    <button id="expPers" class="sec">Exportar lista de personas (CSV)</button>
     <button id="exp" class="sec">Exportar copia de seguridad</button>
     <button id="imp" class="sec">Importar copia de seguridad</button>
     <input id="archivo" type="file" accept=".json" hidden>
   </div>
+
+<div id="pinCaja" hidden>
+  <p id="pinTexto"></p>
+  <input id="pinIn" type="password" inputmode="numeric" maxlength="8" placeholder="PIN" autocomplete="off">
+  <button id="pinOk">Aceptar</button>
+  <button id="pinNo" class="sec">Cancelar</button>
+</div>
 
 <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/dist/face-api.js"></script>
 <script>
@@ -114,13 +140,13 @@ function comidaActual() {
   const d = new Date(), min = d.getHours() * 60 + d.getMinutes();
   return Object.keys(horarios).find(k => min >= aMin(horarios[k][0]) && min < aMin(horarios[k][1])) || null;
 }
-let hoy = [], fechaHoy = '', resultado = null, candidato = null, audio;
+let hoy = [], fechaHoy = '', resultado = null, candidato = null, audio, ventana = [], vivoHasta = 0, exigirVida = false;
 async function cargarHoy() { fechaHoy = fechaDe(new Date()); hoy = await pedir(tiendaReg('readonly').index('fecha').getAll(fechaHoy)); }
-async function registrar(p, comida) {
+async function registrar(p, comida, manual) {
   const clave = p.id + '|' + fechaHoy + '|' + comida;
   const previo = hoy.find(x => x.clave === clave);
   if (previo) return { ok: false, previo };
-  const reg = { clave, personaId: p.id, nombre: p.nombre, fecha: fechaHoy, comida, hora: new Date().toTimeString().slice(0, 5) };
+  const reg = { clave, personaId: p.id, nombre: p.nombre, fecha: fechaHoy, comida, hora: new Date().toTimeString().slice(0, 5), manual: !!manual };
   try { await pedir(tiendaReg('readwrite').add(reg)); } catch (e) { return { ok: false, previo: reg }; }
   hoy.push(reg); return { ok: true, reg };
 }
@@ -170,7 +196,7 @@ $('go').addEventListener('click', async () => {
     c.width = v.videoWidth; c.height = v.videoHeight;
     msg.textContent = 'Preparando…';
     try { const w = document.createElement('canvas'); w.width = w.height = 150; await faceapi.computeFaceDescriptor(w); } catch (e) {}
-    $('nav').hidden = false;
+    $('nav').hidden = false; $('btnManual').hidden = false;
     ciclo();
   } catch (e) {
     msg.textContent = 'No se pudo iniciar. Revisa el permiso de cámara en Ajustes > Safari.';
@@ -178,20 +204,48 @@ $('go').addEventListener('click', async () => {
   }
 });
 
-/* ---- Navegación ---- */
-document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => {
-  vista = b.dataset.v;
-  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+/* ---- Navegación y PIN ---- */
+let desbloqueado = false;
+const pinGuardado = () => { try { return localStorage.getItem('pin'); } catch (e) { return null; } };
+async function hashPIN(t) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('comedor:' + t));
+  return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('');
+}
+function leerPIN(texto) {
+  return new Promise(ok => {
+    $('pinTexto').textContent = texto; $('pinIn').value = ''; $('pinCaja').hidden = false; $('pinIn').focus();
+    const fin = val => { $('pinCaja').hidden = true; $('pinOk').onclick = null; $('pinNo').onclick = null; ok(val); };
+    $('pinOk').onclick = () => fin($('pinIn').value);
+    $('pinNo').onclick = () => fin(null);
+  });
+}
+function mostrar(nueva) {
+  vista = nueva;
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x.dataset.v === vista));
   const cam = vista === 'servicio' || vista === 'inscribir';
   $('stage').hidden = !cam; msg.hidden = !cam; info.hidden = !cam;
   $('cuenta').hidden = vista !== 'servicio';
+  $('btnManual').hidden = vista !== 'servicio';
   $('pInscribir').hidden = vista !== 'inscribir';
+  $('pManual').hidden = vista !== 'manual';
   $('pPersonas').hidden = vista !== 'personas';
   $('pAjustes').hidden = vista !== 'ajustes';
   $('pReportes').hidden = vista !== 'reportes';
   if (vista === 'reportes') { $('dia').value = $('dia').value || fechaDe(new Date()); pintarReporte(); }
   if (vista === 'inscribir') { msg.style.color = ''; msg.textContent = 'Escribe el nombre y toca Iniciar captura'; }
-}));
+  if (vista === 'manual') { $('buscar').value = ''; $('manualMsg').textContent = ''; pintarBuscar(); }
+}
+async function entrar(v) {
+  if (v !== 'servicio' && v !== 'manual' && pinGuardado() && !desbloqueado) {
+    const t = await leerPIN('PIN de administrador');
+    if (t === null) return;
+    if (await hashPIN(t) !== pinGuardado()) { alert('PIN incorrecto'); return; }
+    desbloqueado = true;
+  }
+  if (v === 'servicio') desbloqueado = false;
+  mostrar(v);
+}
+document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => entrar(b.dataset.v)));
 
 /* ---- Detección y reconocimiento ---- */
 function identificar(d) {
@@ -217,7 +271,12 @@ async function ciclo() {
         $('cuenta').textContent = comida ? NOMBRES[comida] + ': ' + hoy.filter(x => x.comida === comida).length + ' registrados hoy' : 'Fuera del horario de comidas';
         let texto = 'Acércate y mira a la cámara', color = '';
         if (resultado && Date.now() < resultado.hasta) { texto = resultado.texto; color = resultado.color; }
-        else if (caras.length > 1) { texto = 'Pasa de a una persona'; color = 'var(--aviso)'; candidato = null; }
+        else if (caras.length > 1) { texto = 'Pasa de a una persona'; color = 'var(--aviso)'; candidato = null; ventana = []; vivoHasta = 0; }
+        else if (caras.length === 1 && exigirVida && Date.now() >= vivoHasta) {
+          const l = await faceapi.detectSingleFace(v, opts).withFaceLandmarks();
+          if (l) muestraVida(l);
+          texto = 'Parpadea o gira un poco la cabeza'; color = 'var(--aviso)';
+        }
         else if (caras.length === 1) {
           const r = await faceapi.detectSingleFace(v, opts).withFaceLandmarks().withFaceDescriptor();
           if (r) {
@@ -232,11 +291,11 @@ async function ciclo() {
                   texto = g.ok ? m.p.nombre + ' ✓ ' + NOMBRES[comida] : 'Ya registrado: ' + m.p.nombre + ' (' + NOMBRES[comida] + ' ' + g.previo.hora + ')';
                   color = g.ok ? 'var(--ok)' : 'var(--aviso)'; pitar(g.ok);
                 }
-                resultado = { texto, color, hasta: Date.now() + 2500 };
+                resultado = { texto, color, hasta: Date.now() + 2500 }; vivoHasta = 0; ventana = [];
               } else { candidato = m.p.id; texto = m.p.nombre + '…'; }
             } else { candidato = null; texto = 'No reconocido'; color = 'var(--aviso)'; }
           }
-        } else { candidato = null; }
+        } else { candidato = null; ventana = []; vivoHasta = 0; }
         msg.textContent = texto; msg.style.color = color;
       }
     } catch (e) { info.textContent = 'Error: ' + e.message; }
@@ -278,8 +337,8 @@ const csvCelda = t => '"' + String(t == null ? '' : t).replace(/"/g, '""') + '"'
 function aCSV(regs) {
   const cod = {}; personas.forEach(p => { cod[p.id] = p.codigo || ''; });
   const filas = regs.slice().sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora))
-    .map(x => [x.fecha, x.hora, NOMBRES[x.comida], x.nombre, cod[x.personaId]].map(csvCelda).join(';'));
-  return ['Fecha;Hora;Comida;Nombre;Código'].concat(filas).join('\r\n');
+    .map(x => [x.fecha, x.hora, NOMBRES[x.comida], x.nombre, cod[x.personaId], x.manual ? 'Manual' : 'Facial'].map(csvCelda).join(';'));
+  return ['Fecha;Hora;Comida;Nombre;Código;Método'].concat(filas).join('\r\n');
 }
 async function entregar(nombre, texto) {
   const blob = new Blob(['\ufeff' + texto], { type: 'text/csv;charset=utf-8' });
@@ -303,7 +362,7 @@ async function pintarReporte() {
   verRegs.forEach(x => {
     const f = document.createElement('div'); f.className = 'fila';
     const d = document.createElement('div'); d.textContent = x.nombre;
-    const s = document.createElement('small'); s.textContent = x.hora + ' · ' + NOMBRES[x.comida];
+    const s = document.createElement('small'); s.textContent = x.hora + ' · ' + NOMBRES[x.comida] + (x.manual ? ' · manual' : '');
     d.append(document.createElement('br'), s);
     const b = document.createElement('button'); b.textContent = 'Anular';
     b.addEventListener('click', async () => {
@@ -322,6 +381,80 @@ $('expTodo').addEventListener('click', async () => {
   const todos = await pedir(tiendaReg('readonly').getAll());
   if (!todos.length) { alert('Aún no hay registros.'); return; }
   entregar('comedor-todos-' + fechaDe(new Date()) + '.csv', aCSV(todos));
+});
+
+/* ---- Prueba de vida ---- */
+const dist2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+function muestraVida(l) {
+  const q = l.landmarks.positions;
+  const ojo = i => (dist2(q[i + 1], q[i + 5]) + dist2(q[i + 2], q[i + 4])) / (2 * dist2(q[i], q[i + 3]));
+  const ear = (ojo(36) + ojo(42)) / 2;
+  const yaw = (q[30].x - q[0].x) / (q[16].x - q[0].x);
+  const t = Date.now();
+  ventana.push({ t, ear, yaw }); ventana = ventana.filter(x => t - x.t < 3000);
+  const e = ventana.map(x => x.ear), y = ventana.map(x => x.yaw);
+  const parpadeo = Math.max(...e) - Math.min(...e) > 0.07 && Math.min(...e) < 0.8 * Math.max(...e);
+  const giro = Math.max(...y) - Math.min(...y) > 0.08;
+  if (ventana.length >= 3 && (parpadeo || giro)) { vivoHasta = t + 4000; ventana = []; }
+}
+try { exigirVida = localStorage.getItem('vida') === '1'; } catch (e) {}
+$('vida').checked = exigirVida;
+$('vida').addEventListener('change', e => {
+  exigirVida = e.target.checked; ventana = []; vivoHasta = 0;
+  try { localStorage.setItem('vida', exigirVida ? '1' : '0'); } catch (err) {}
+});
+
+/* ---- Ajustes de PIN ---- */
+function estadoPIN() {
+  $('pinEstado').textContent = pinGuardado() ? 'PIN activo.' : 'Sin PIN: cualquiera puede entrar a Inscribir, Reportes, Personas y Ajustes.';
+  $('pinQuitar').hidden = !pinGuardado();
+}
+$('pinCambiar').addEventListener('click', async () => {
+  const a = await leerPIN('Nuevo PIN (4 a 8 números)'); if (a === null) return;
+  if (!/^\d{4,8}$/.test(a)) { alert('El PIN debe tener de 4 a 8 números.'); return; }
+  const b = await leerPIN('Repite el PIN'); if (b === null) return;
+  if (b !== a) { alert('Los PIN no coinciden.'); return; }
+  try { localStorage.setItem('pin', await hashPIN(a)); } catch (e) {}
+  desbloqueado = true; estadoPIN();
+});
+$('pinQuitar').addEventListener('click', () => {
+  if (!confirm('¿Quitar el PIN?')) return;
+  try { localStorage.removeItem('pin'); } catch (e) {}
+  estadoPIN();
+});
+estadoPIN();
+
+/* ---- Registro manual ---- */
+function pintarBuscar() {
+  const q = $('buscar').value.trim().toLowerCase(), l = $('resultados'); l.textContent = '';
+  const lista = personas.filter(p => !q || p.nombre.toLowerCase().includes(q) || (p.codigo || '').toLowerCase().includes(q)).slice(0, 30);
+  if (!lista.length) { l.textContent = 'Sin resultados.'; return; }
+  lista.forEach(p => {
+    const f = document.createElement('div'); f.className = 'fila';
+    const d = document.createElement('div'); d.textContent = p.nombre;
+    if (p.codigo) { const s = document.createElement('small'); s.textContent = p.codigo; d.append(document.createElement('br'), s); }
+    const b = document.createElement('button'); b.textContent = 'Registrar'; b.style.color = 'var(--ok)';
+    b.addEventListener('click', async () => {
+      const comida = comidaActual(), mm = $('manualMsg');
+      if (!comida) { mm.style.color = 'var(--aviso)'; mm.textContent = 'Fuera del horario de comidas'; pitar(false); return; }
+      if (fechaDe(new Date()) !== fechaHoy) await cargarHoy();
+      const g = await registrar(p, comida, true);
+      mm.style.color = g.ok ? 'var(--ok)' : 'var(--aviso)';
+      mm.textContent = g.ok ? p.nombre + ' ✓ ' + NOMBRES[comida] : 'Ya registrado: ' + p.nombre + ' (' + g.previo.hora + ')';
+      pitar(g.ok);
+    });
+    f.append(d, b); l.append(f);
+  });
+}
+$('buscar').addEventListener('input', pintarBuscar);
+$('btnManual').addEventListener('click', () => entrar('manual'));
+$('cerrarManual').addEventListener('click', () => entrar('servicio'));
+
+/* ---- Lista de personas en CSV ---- */
+$('expPers').addEventListener('click', () => {
+  if (!personas.length) { alert('Aún no hay personas inscritas.'); return; }
+  const filas = personas.slice().sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => [p.nombre, p.codigo].map(csvCelda).join(';'));
+  entregar('comedor-personas-' + fechaDe(new Date()) + '.csv', ['Nombre;Código'].concat(filas).join('\r\n'));
 });
 
 /* ---- Lista y copia de seguridad ---- */
