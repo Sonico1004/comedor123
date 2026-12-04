@@ -43,7 +43,7 @@
   <div id="pInscribir" hidden>
     <input id="nombre" placeholder="Nombre completo" autocomplete="off">
     <input id="codigo" placeholder="Código o documento (opcional)" autocomplete="off">
-    <button id="cap">Capturar rostro (0/5)</button>
+    <button id="cap">Iniciar captura (5 fotos)</button>
   </div>
 
   <div id="pPersonas" hidden>
@@ -56,18 +56,19 @@
 <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/dist/face-api.js"></script>
 <script>
 const MODELOS = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/';
-const UMBRAL = 0.5, MUESTRAS = 5;
+const UMBRAL = 0.55, MUESTRAS = 5;
+const dormir = ms => new Promise(r => setTimeout(r, ms));
 const $ = id => document.getElementById(id);
 const v = $('v'), c = $('c'), msg = $('msg'), info = $('info');
 const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
-let db, personas = [], vista = 'servicio', muestras = [];
+let db, personas = [], vista = 'servicio', muestras = [], ocupado = false;
 
 /* ---- Base de datos local (IndexedDB) ---- */
 const pedir = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 const tienda = modo => db.transaction('personas', modo).objectStore('personas');
 function abrirDB() {
   return new Promise((ok, no) => {
-    const r = indexedDB.open('comedor', 1);
+    const r = indexedDB.open('comedor2', 1);
     r.onupgradeneeded = () => r.result.createObjectStore('personas', { keyPath: 'id', autoIncrement: true });
     r.onsuccess = () => { db = r.result; ok(); };
     r.onerror = () => no(r.error);
@@ -82,16 +83,19 @@ $('go').addEventListener('click', async () => {
     msg.textContent = 'Cargando modelos…';
     await Promise.all([
       faceapi.nets.tinyFaceDetector.loadFromUri(MODELOS),
-      faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODELOS),
+      faceapi.nets.faceLandmark68Net.loadFromUri(MODELOS),
       faceapi.nets.faceRecognitionNet.loadFromUri(MODELOS)]);
     await abrirDB(); await cargar();
     try { await navigator.storage.persist(); } catch (e) {}
+    await faceapi.tf.ready();
     msg.textContent = 'Abriendo cámara…';
     v.srcObject = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
     await v.play();
     try { await navigator.wakeLock.request('screen'); } catch (e) {}
     c.width = v.videoWidth; c.height = v.videoHeight;
+    msg.textContent = 'Preparando…';
+    try { const w = document.createElement('canvas'); w.width = w.height = 150; await faceapi.computeFaceDescriptor(w); } catch (e) {}
     $('nav').hidden = false;
     ciclo();
   } catch (e) {
@@ -108,7 +112,7 @@ document.querySelectorAll('nav button').forEach(b => b.addEventListener('click',
   $('stage').hidden = !cam; msg.hidden = !cam; info.hidden = !cam;
   $('pInscribir').hidden = vista !== 'inscribir';
   $('pPersonas').hidden = vista !== 'personas';
-  if (vista === 'inscribir') { muestras = []; actualizarCap(); msg.style.color = ''; msg.textContent = 'Mira a la cámara'; }
+  if (vista === 'inscribir') { msg.style.color = ''; msg.textContent = 'Escribe el nombre y toca Iniciar captura'; }
 }));
 
 /* ---- Detección y reconocimiento ---- */
@@ -121,45 +125,59 @@ function identificar(d) {
   return mejor;
 }
 async function ciclo() {
-  if (vista !== 'personas') {
-    const t0 = performance.now();
-    const base = faceapi.detectAllFaces(v, opts);
-    const caras = vista === 'servicio' ? await base.withFaceLandmarks(true).withFaceDescriptors() : await base;
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, c.width, c.height);
-    ctx.lineWidth = 4; ctx.strokeStyle = '#7be0a4';
-    caras.forEach(r => { const b = (r.detection || r).box; ctx.strokeRect(b.x, b.y, b.width, b.height); });
-    window.nCaras = caras.length;
-    if (vista === 'servicio') {
-      let texto = 'Acércate y mira a la cámara', color = '';
-      if (caras.length > 1) { texto = 'Pasa de a una persona'; color = 'var(--aviso)'; }
-      else if (caras.length === 1) {
-        const m = identificar(caras[0].descriptor);
-        if (m.p && m.dist < UMBRAL) { texto = m.p.nombre; color = 'var(--ok)'; }
-        else { texto = 'No reconocido'; color = 'var(--aviso)'; }
-        info.textContent = 'Distancia: ' + (m.dist < 9 ? m.dist.toFixed(2) : '-') + ' · ' + Math.round(performance.now() - t0) + ' ms';
+  if (vista !== 'personas' && !ocupado) {
+    try {
+      const t0 = performance.now();
+      const caras = await faceapi.detectAllFaces(v, opts);
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.lineWidth = 4; ctx.strokeStyle = '#7be0a4';
+      caras.forEach(r => ctx.strokeRect(r.box.x, r.box.y, r.box.width, r.box.height));
+      if (vista === 'servicio') {
+        let texto = 'Acércate y mira a la cámara', color = '';
+        if (caras.length > 1) { texto = 'Pasa de a una persona'; color = 'var(--aviso)'; }
+        else if (caras.length === 1) {
+          const r = await faceapi.detectSingleFace(v, opts).withFaceLandmarks().withFaceDescriptor();
+          if (r) {
+            const m = identificar(r.descriptor);
+            if (m.p && m.dist < UMBRAL) { texto = m.p.nombre; color = 'var(--ok)'; }
+            else { texto = 'No reconocido'; color = 'var(--aviso)'; }
+            info.textContent = 'Distancia ' + (m.dist < 9 ? m.dist.toFixed(2) : '-') + ' · ' + Math.round(performance.now() - t0) + ' ms · ' + faceapi.tf.getBackend();
+          }
+        }
+        msg.textContent = texto; msg.style.color = color;
       }
-      msg.textContent = texto; msg.style.color = color;
-    }
+    } catch (e) { info.textContent = 'Error: ' + e.message; }
   }
-  setTimeout(ciclo, 150);
+  setTimeout(ciclo, 100);
 }
 
 /* ---- Inscripción ---- */
-function actualizarCap() { $('cap').textContent = 'Capturar rostro (' + muestras.length + '/' + MUESTRAS + ')'; }
 $('cap').addEventListener('click', async () => {
   const nombre = $('nombre').value.trim();
   if (!nombre) { msg.style.color = 'var(--aviso)'; msg.textContent = 'Escribe el nombre primero'; return; }
-  const r = await faceapi.detectAllFaces(v, opts).withFaceLandmarks(true).withFaceDescriptors();
-  if (r.length !== 1) { msg.style.color = 'var(--aviso)'; msg.textContent = r.length ? 'Debe haber una sola persona' : 'No se ve ningún rostro'; return; }
-  muestras.push(Array.from(r[0].descriptor)); actualizarCap();
-  msg.style.color = ''; msg.textContent = 'Gira un poco la cabeza y captura de nuevo';
-  if (muestras.length === MUESTRAS) {
-    await pedir(tienda('readwrite').add({ nombre, codigo: $('codigo').value.trim(), descriptores: muestras }));
-    await cargar();
-    msg.style.color = 'var(--ok)'; msg.textContent = 'Guardado: ' + nombre;
-    muestras = []; actualizarCap(); $('nombre').value = ''; $('codigo').value = '';
-  }
+  ocupado = true; $('cap').disabled = true; muestras = [];
+  try {
+    for (let i = 0; i < 30 && muestras.length < MUESTRAS; i++) {
+      const r = await faceapi.detectAllFaces(v, opts).withFaceLandmarks().withFaceDescriptors();
+      msg.style.color = r.length === 1 ? '' : 'var(--aviso)';
+      if (r.length === 1) {
+        muestras.push(Array.from(r[0].descriptor));
+        msg.textContent = 'Foto ' + muestras.length + ' de ' + MUESTRAS + ': gira un poco la cabeza';
+        await dormir(900);
+      } else {
+        msg.textContent = r.length ? 'Debe haber una sola persona' : 'No se ve ningún rostro';
+        await dormir(400);
+      }
+    }
+    if (muestras.length === MUESTRAS) {
+      await pedir(tienda('readwrite').add({ nombre, codigo: $('codigo').value.trim(), descriptores: muestras }));
+      await cargar();
+      msg.style.color = 'var(--ok)'; msg.textContent = 'Guardado: ' + nombre;
+      $('nombre').value = ''; $('codigo').value = '';
+    } else { msg.style.color = 'var(--aviso)'; msg.textContent = 'No se completó. Prueba con más luz.'; }
+  } catch (e) { info.textContent = 'Error: ' + e.message; }
+  muestras = []; ocupado = false; $('cap').disabled = false;
 });
 
 /* ---- Lista y copia de seguridad ---- */
