@@ -12,8 +12,8 @@
   html,body { height:100%; margin:0; }
   body { background:var(--fondo); color:var(--texto); font:17px/1.4 -apple-system,system-ui,sans-serif;
          display:flex; flex-direction:column; padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom); }
-  nav { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-top:10px; }
-  nav button { padding:10px 2px; margin:0; font-size:.88rem; background:var(--panel); color:var(--texto); font-weight:600; }
+  nav { display:grid; grid-template-columns:repeat(5,1fr); gap:4px; margin-top:10px; }
+  nav button { padding:10px 2px; margin:0; font-size:.78rem; background:var(--panel); color:var(--texto); font-weight:600; }
   nav button.on { background:var(--ok); color:#0f2a22; }
   #stage { position:relative; flex:1; min-height:120px; margin-top:12px; border-radius:14px; overflow:hidden; background:#000; transform:scaleX(-1); }
   video,canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
@@ -29,12 +29,18 @@
   .fila button { width:auto; margin:0; padding:8px 12px; background:var(--panel); color:var(--aviso); }
   #cuenta { text-align:center; font-weight:600; margin:0 0 2px; }
   #pAjustes { margin-top:12px; }
+  #pReportes { flex:1; min-height:0; display:flex; flex-direction:column; margin-top:12px; }
+  #regs { flex:1; overflow:auto; margin-bottom:8px; }
+  #resumen { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-bottom:8px; }
+  .caja { background:var(--panel); border-radius:10px; padding:8px 2px; text-align:center; font-size:.8rem; }
+  .caja b { display:block; font-size:1.5rem; color:var(--ok); }
 </style>
 </head>
 <body>
   <nav hidden id="nav">
     <button data-v="servicio" class="on">Servicio</button>
     <button data-v="inscribir">Inscribir</button>
+    <button data-v="reportes">Reportes</button>
     <button data-v="personas">Personas</button>
     <button data-v="ajustes">Ajustes</button>
   </nav>
@@ -48,6 +54,14 @@
     <input id="nombre" placeholder="Nombre completo" autocomplete="off">
     <input id="codigo" placeholder="Código o documento (opcional)" autocomplete="off">
     <button id="cap">Iniciar captura (5 fotos)</button>
+  </div>
+
+  <div id="pReportes" hidden>
+    <input id="dia" type="date">
+    <div id="resumen"></div>
+    <div id="regs"></div>
+    <button id="expDia">Exportar este día (CSV)</button>
+    <button id="expTodo" class="sec">Exportar todos los registros (CSV)</button>
   </div>
 
   <div id="pAjustes" hidden>
@@ -174,6 +188,8 @@ document.querySelectorAll('nav button').forEach(b => b.addEventListener('click',
   $('pInscribir').hidden = vista !== 'inscribir';
   $('pPersonas').hidden = vista !== 'personas';
   $('pAjustes').hidden = vista !== 'ajustes';
+  $('pReportes').hidden = vista !== 'reportes';
+  if (vista === 'reportes') { $('dia').value = $('dia').value || fechaDe(new Date()); pintarReporte(); }
   if (vista === 'inscribir') { msg.style.color = ''; msg.textContent = 'Escribe el nombre y toca Iniciar captura'; }
 }));
 
@@ -254,6 +270,58 @@ $('cap').addEventListener('click', async () => {
     } else { msg.style.color = 'var(--aviso)'; msg.textContent = 'No se completó. Prueba con más luz.'; }
   } catch (e) { info.textContent = 'Error: ' + e.message; }
   muestras = []; ocupado = false; $('cap').disabled = false;
+});
+
+/* ---- Reportes ---- */
+let verRegs = [];
+const csvCelda = t => '"' + String(t == null ? '' : t).replace(/"/g, '""') + '"';
+function aCSV(regs) {
+  const cod = {}; personas.forEach(p => { cod[p.id] = p.codigo || ''; });
+  const filas = regs.slice().sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora))
+    .map(x => [x.fecha, x.hora, NOMBRES[x.comida], x.nombre, cod[x.personaId]].map(csvCelda).join(';'));
+  return ['Fecha;Hora;Comida;Nombre;Código'].concat(filas).join('\r\n');
+}
+async function entregar(nombre, texto) {
+  const blob = new Blob(['\ufeff' + texto], { type: 'text/csv;charset=utf-8' });
+  try {
+    const f = new File([blob], nombre, { type: 'text/csv' });
+    if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: nombre }); return; }
+  } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre; a.click();
+}
+async function pintarReporte() {
+  const dia = $('dia').value || fechaDe(new Date());
+  verRegs = (await pedir(tiendaReg('readonly').index('fecha').getAll(dia))).sort((a, b) => b.hora.localeCompare(a.hora));
+  const r = $('resumen'); r.textContent = '';
+  Object.keys(NOMBRES).map(k => [k, NOMBRES[k]]).concat([[null, 'Total']]).forEach(([k, t]) => {
+    const d = document.createElement('div'); d.className = 'caja';
+    const n = document.createElement('b'); n.textContent = k ? verRegs.filter(x => x.comida === k).length : verRegs.length;
+    d.append(n, t); r.append(d);
+  });
+  const l = $('regs'); l.textContent = '';
+  if (!verRegs.length) { l.textContent = 'Sin registros este día.'; return; }
+  verRegs.forEach(x => {
+    const f = document.createElement('div'); f.className = 'fila';
+    const d = document.createElement('div'); d.textContent = x.nombre;
+    const s = document.createElement('small'); s.textContent = x.hora + ' · ' + NOMBRES[x.comida];
+    d.append(document.createElement('br'), s);
+    const b = document.createElement('button'); b.textContent = 'Anular';
+    b.addEventListener('click', async () => {
+      if (!confirm('¿Anular el registro de ' + x.nombre + ' (' + NOMBRES[x.comida] + ' ' + x.hora + ')?')) return;
+      await pedir(tiendaReg('readwrite').delete(x.clave)); await cargarHoy(); await pintarReporte();
+    });
+    f.append(d, b); l.append(f);
+  });
+}
+$('dia').addEventListener('change', pintarReporte);
+$('expDia').addEventListener('click', () => {
+  if (!verRegs.length) { alert('No hay registros en este día.'); return; }
+  entregar('comedor-' + $('dia').value + '.csv', aCSV(verRegs));
+});
+$('expTodo').addEventListener('click', async () => {
+  const todos = await pedir(tiendaReg('readonly').getAll());
+  if (!todos.length) { alert('Aún no hay registros.'); return; }
+  entregar('comedor-todos-' + fechaDe(new Date()) + '.csv', aCSV(todos));
 });
 
 /* ---- Lista y copia de seguridad ---- */
