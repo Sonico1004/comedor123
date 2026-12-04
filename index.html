@@ -301,6 +301,7 @@ function mostrar(nueva) {
   $('pReportes').hidden = vista !== 'reportes';
   if (vista === 'reportes') { $('dia').value = $('dia').value || fechaDe(new Date()); $('mes').value = $('mes').value || fechaDe(new Date()).slice(0, 7); pintarReporte(); }
   if (vista === 'inscribir') { msg.style.color = ''; msg.textContent = 'Escribe los datos y toca Continuar'; }
+  if (vista === 'servicio') { msg.style.color = ''; msg.textContent = ''; resultado = null; candidato = null; }
   if (vista === 'manual') { $('buscar').value = ''; $('manualMsg').textContent = ''; pintarBuscar(); }
 }
 async function entrar(v) {
@@ -325,6 +326,15 @@ function identificar(d) {
     else if (dp < segundo) segundo = dp;
   }
   mejor.segundo = segundo;
+  return mejor;
+}
+function parecido(ms) {
+  let mejor = null;
+  for (const p of personas) {
+    const ds = ms.map(m => Math.min(...p.descriptores.map(q => faceapi.euclideanDistance(m, q)))).sort((a, b) => a - b);
+    const med = ds[Math.floor(ds.length / 2)];
+    if (!mejor || med < mejor.dist) mejor = { p, dist: med };
+  }
   return mejor;
 }
 async function ciclo() {
@@ -399,9 +409,11 @@ $('cap').addEventListener('click', async () => {
         await dormir(400);
       }
     }
-    const dup = muestras.length === MUESTRAS ? muestras.map(x => identificar(x)).filter(m => m.p).sort((a, b) => a.dist - b.dist)[0] : null;
+    const dup = muestras.length === MUESTRAS ? parecido(muestras) : null;
     if (cancelar) { msg.style.color = ''; msg.textContent = 'Captura cancelada'; }
-    else if (dup && dup.dist < DUP) { msg.style.color = 'var(--aviso)'; msg.textContent = 'Ya inscrito como ' + dup.p.nombre; info.textContent = 'Distancia ' + dup.dist.toFixed(2); }
+    else if (dup && dup.dist < DUP && !confirm('Este rostro se parece a "' + dup.p.nombre + '" (distancia ' + dup.dist.toFixed(2) + '). ¿Es otra persona? Toca Aceptar para inscribirla de todos modos.')) {
+      msg.style.color = 'var(--aviso)'; msg.textContent = 'No inscrito: se parece a ' + dup.p.nombre; info.textContent = 'Distancia ' + dup.dist.toFixed(2);
+    }
     else if (muestras.length === MUESTRAS) {
       await pedir(tienda('readwrite').add({ nombre, codigo: $('codigo').value.trim(), descriptores: muestras }));
       await cargar();
