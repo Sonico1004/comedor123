@@ -35,15 +35,15 @@
   /* Cámara a pantalla completa */
   #stage { position:fixed; inset:0; z-index:0; background:#000; }
   video,canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transform:scaleX(-1); }
-  #recam { position:fixed; z-index:4; top:calc(env(safe-area-inset-top) + 10px); right:14px; width:44px; height:44px; padding:0; margin:0; border-radius:22px; font-size:1.3rem;
+  #recam { position:fixed; z-index:4; top:calc(env(safe-area-inset-top) + 10px); right:14px; width:40px; height:40px; padding:0; margin:0; border-radius:20px; font-size:1.2rem;
            background:var(--vidrio); color:var(--texto); -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); border:1px solid rgba(255,255,255,.25); }
 
   /* Tarjeta de estado */
-  #card { text-align:center; }
-  #msg { font-size:1.7rem; font-weight:800; letter-spacing:-.02em; line-height:1.15; margin:0; min-height:2.3em; display:flex; align-items:center; justify-content:center; }
-  #cuenta { font-weight:600; margin:2px 0 0; opacity:.9; }
-  #info { opacity:.65; font-size:.82rem; margin:2px 0 10px; }
-  #go, #btnManual { margin:6px 0 0; }
+  #card { text-align:center; padding:10px 14px; border-radius:24px; }
+  #msg { font-size:1.4rem; font-weight:800; letter-spacing:-.02em; line-height:1.15; margin:0; min-height:1.6em; display:flex; align-items:center; justify-content:center; }
+  #cuenta { font-weight:600; font-size:.85rem; margin:0; opacity:.9; }
+  #info { opacity:.65; font-size:.75rem; margin:0 0 2px; }
+  #go { margin:8px 0 0; }
 
   /* Controles */
   button { font:inherit; font-weight:700; width:100%; padding:15px; margin:0 0 10px; border:0; border-radius:18px; background:linear-gradient(180deg,#8ff0b6,#5fd196); color:#06231a;
@@ -71,11 +71,16 @@
   #pinCaja { position:fixed; inset:0; z-index:10; background:rgba(6,18,14,.72); -webkit-backdrop-filter:blur(28px); backdrop-filter:blur(28px); display:flex; flex-direction:column; justify-content:center; padding:28px; }
   #pinCaja p { font-size:1.25rem; font-weight:700; text-align:center; }
   #pinIn { text-align:center; font-size:1.6rem; letter-spacing:.4em; }
+  .pill { position:fixed; z-index:4; top:calc(env(safe-area-inset-top) + 10px); left:14px; width:auto; height:40px; padding:0 16px; margin:0; border-radius:20px; font-size:.82rem; font-weight:600;
+          background:var(--vidrio); color:var(--texto); -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); border:1px solid rgba(255,255,255,.25); box-shadow:inset 0 1px 0 rgba(255,255,255,.3); }
+  .paso { margin:0 0 10px; opacity:.7; font-size:.85rem; font-weight:600; }
 </style>
 </head>
 <body class="cam">
   <div id="stage"><video id="v" autoplay playsinline muted></video><canvas id="c"></canvas></div>
   <button id="recam" aria-label="Reiniciar cámara" hidden>↻</button>
+  <button id="btnManual" class="pill" hidden>Registro manual</button>
+  <button id="cancelarCap" class="pill" hidden>Cancelar</button>
   <nav hidden id="nav">
     <button data-v="servicio" class="on"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Servicio</span></button>
     <button data-v="inscribir"><svg viewBox="0 0 24 24"><circle cx="10" cy="8" r="3.5"/><path d="M3 20c0-4 3-6 7-6s7 2 7 6M19 8v6M16 11h6"/></svg><span>Inscribir</span></button>
@@ -87,14 +92,14 @@
     <p id="msg" role="status">Toca para iniciar</p>
     <p id="cuenta"></p>
     <p id="info"></p>
-    <button id="btnManual" class="sec" hidden>Registro manual</button>
     <button id="go">Iniciar cámara</button>
   </div>
 
   <div id="pInscribir" hidden>
+    <p class="paso">Paso 1 de 2 · Datos de la persona</p>
     <input id="nombre" placeholder="Nombre completo" autocomplete="off">
     <input id="codigo" placeholder="Código o documento (opcional)" autocomplete="off">
-    <button id="cap">Iniciar captura (5 fotos)</button>
+    <button id="cap">Continuar a la captura</button>
   </div>
 
   <div id="pManual" hidden>
@@ -148,7 +153,7 @@ const dormir = ms => new Promise(r => setTimeout(r, ms));
 const $ = id => document.getElementById(id);
 const v = $('v'), c = $('c'), msg = $('msg'), info = $('info');
 const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 });
-let db, personas = [], vista = 'servicio', muestras = [], ocupado = false;
+let db, personas = [], vista = 'servicio', muestras = [], ocupado = false, cancelar = false;
 
 /* ---- Base de datos local (IndexedDB) ---- */
 const pedir = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
@@ -281,10 +286,11 @@ function leerPIN(texto) {
   });
 }
 function mostrar(nueva) {
+  cancelar = true;
   vista = nueva;
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x.dataset.v === vista));
   const cam = vista === 'servicio' || vista === 'inscribir';
-  document.body.classList.toggle('cam', cam); $('card').hidden = !cam; $('recam').hidden = !cam;
+  document.body.classList.toggle('cam', cam); $('card').hidden = !cam; $('recam').hidden = !cam; $('cancelarCap').hidden = true;
   $('stage').hidden = !cam; msg.hidden = !cam; info.hidden = !cam;
   $('cuenta').hidden = vista !== 'servicio';
   $('btnManual').hidden = vista !== 'servicio';
@@ -294,7 +300,7 @@ function mostrar(nueva) {
   $('pAjustes').hidden = vista !== 'ajustes';
   $('pReportes').hidden = vista !== 'reportes';
   if (vista === 'reportes') { $('dia').value = $('dia').value || fechaDe(new Date()); $('mes').value = $('mes').value || fechaDe(new Date()).slice(0, 7); pintarReporte(); }
-  if (vista === 'inscribir') { msg.style.color = ''; msg.textContent = 'Escribe el nombre y toca Iniciar captura'; }
+  if (vista === 'inscribir') { msg.style.color = ''; msg.textContent = 'Escribe los datos y toca Continuar'; }
   if (vista === 'manual') { $('buscar').value = ''; $('manualMsg').textContent = ''; pintarBuscar(); }
 }
 async function entrar(v) {
@@ -369,10 +375,15 @@ async function ciclo() {
 $('cap').addEventListener('click', async () => {
   const nombre = $('nombre').value.trim();
   if (!nombre) { msg.style.color = 'var(--aviso)'; msg.textContent = 'Escribe el nombre primero'; return; }
-  ocupado = true; $('cap').disabled = true; muestras = [];
+  ocupado = true; cancelar = false; muestras = [];
+  $('pInscribir').hidden = true; $('cancelarCap').hidden = false;
+  const ctx = c.getContext('2d');
   try {
-    for (let i = 0; i < 30 && muestras.length < MUESTRAS; i++) {
+    for (let n = 3; n > 0 && !cancelar; n--) { msg.style.color = ''; msg.textContent = 'Mira a la cámara… ' + n; await dormir(1000); }
+    for (let i = 0; i < 40 && muestras.length < MUESTRAS && !cancelar; i++) {
       const r = await faceapi.detectAllFaces(v, opts).withFaceLandmarks().withFaceDescriptors();
+      ctx.clearRect(0, 0, c.width, c.height); ctx.lineWidth = 4; ctx.strokeStyle = '#7be0a4';
+      r.forEach(x => { const b = x.detection.box; ctx.strokeRect(b.x, b.y, b.width, b.height); });
       msg.style.color = r.length === 1 ? '' : 'var(--aviso)';
       if (r.length === 1) {
         muestras.push(Array.from(r[0].descriptor));
@@ -383,15 +394,18 @@ $('cap').addEventListener('click', async () => {
         await dormir(400);
       }
     }
-    if (muestras.length === MUESTRAS) {
+    if (cancelar) { msg.style.color = ''; msg.textContent = 'Captura cancelada'; }
+    else if (muestras.length === MUESTRAS) {
       await pedir(tienda('readwrite').add({ nombre, codigo: $('codigo').value.trim(), descriptores: muestras }));
       await cargar();
       msg.style.color = 'var(--ok)'; msg.textContent = 'Guardado: ' + nombre;
       $('nombre').value = ''; $('codigo').value = '';
     } else { msg.style.color = 'var(--aviso)'; msg.textContent = 'No se completó. Prueba con más luz.'; }
   } catch (e) { info.textContent = 'Error: ' + e.message; }
-  muestras = []; ocupado = false; $('cap').disabled = false;
+  ctx.clearRect(0, 0, c.width, c.height);
+  muestras = []; ocupado = false; $('cancelarCap').hidden = true; $('pInscribir').hidden = vista !== 'inscribir';
 });
+$('cancelarCap').addEventListener('click', () => { cancelar = true; });
 
 /* ---- Reportes ---- */
 let verRegs = [];
