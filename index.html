@@ -4,17 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#0a1714">
+<meta name="theme-color" content="#0b0c10">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Comedor - Registro facial</title>
+<title>Concresur · Comedor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@1,700&display=swap" rel="stylesheet">
 <style>
-  :root { --fondo:#0a1714; --panel:rgba(255,255,255,.12); --vidrio:rgba(18,38,32,.5); --texto:#f4f8f6; --ok:#7be0a4; --aviso:#f2c14e; color-scheme:dark; }
+  :root { --fondo:#0b0c10; --panel:rgba(255,255,255,.12); --vidrio:rgba(22,24,32,.55); --texto:#f5f6f8; --ok:#6ee7a0; --aviso:#ffd166; --acento:#ff9f4a; color-scheme:dark; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   [hidden] { display:none !important; }
   html,body { height:100%; margin:0; }
   body { color:var(--texto); font:17px/1.4 -apple-system,"SF Pro Text",system-ui,sans-serif; display:flex; flex-direction:column; gap:12px;
          padding:calc(env(safe-area-inset-top) + 10px) 14px calc(env(safe-area-inset-bottom) + 96px);
-         background:radial-gradient(60% 40% at 12% 8%,rgba(70,200,150,.38),transparent 60%),radial-gradient(50% 40% at 92% 28%,rgba(70,140,230,.32),transparent 60%),radial-gradient(70% 50% at 50% 100%,rgba(130,90,230,.28),transparent 60%),var(--fondo);
+         background:radial-gradient(60% 40% at 12% 8%,rgba(255,140,60,.30),transparent 60%),radial-gradient(50% 40% at 92% 28%,rgba(90,110,255,.28),transparent 60%),radial-gradient(70% 50% at 50% 100%,rgba(255,80,140,.20),transparent 60%),var(--fondo);
          background-repeat:no-repeat; }
   body.cam { justify-content:flex-end; }
 
@@ -29,14 +32,14 @@
   nav { position:fixed; left:14px; right:14px; bottom:calc(env(safe-area-inset-bottom) + 10px); z-index:5; display:grid; grid-template-columns:repeat(5,1fr); gap:2px; padding:6px; border-radius:34px; }
   nav button { width:auto; margin:0; padding:7px 2px; background:transparent; color:rgba(255,255,255,.68); font-size:.66rem; font-weight:600;
                display:flex; flex-direction:column; align-items:center; gap:3px; border-radius:26px; box-shadow:none; transition:background .25s,color .25s,transform .2s; }
-  nav button.on { background:rgba(255,255,255,.16); color:var(--ok); box-shadow:inset 0 1px 0 rgba(255,255,255,.35); }
+  nav button.on { background:rgba(255,255,255,.16); color:var(--acento); box-shadow:inset 0 1px 0 rgba(255,255,255,.35); }
   nav svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
 
   /* Cámara a pantalla completa */
   #stage { position:fixed; inset:0; z-index:0; background:#000; }
   video,canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transform:scaleX(-1); }
-  #recam { position:fixed; z-index:4; top:calc(env(safe-area-inset-top) + 10px); right:14px; width:40px; height:40px; padding:0; margin:0; border-radius:20px; font-size:1.2rem;
-           background:var(--vidrio); color:var(--texto); -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); border:1px solid rgba(255,255,255,.25); }
+  #recam { position:fixed; z-index:4; top:calc(env(safe-area-inset-top) + 14px); right:20px; width:44px; height:44px; padding:0; margin:0; border-radius:22px; font-size:1.2rem;
+           background:rgba(255,255,255,.16); color:var(--texto); border:1px solid rgba(255,255,255,.22); }
 
   /* Tarjeta de estado */
   #card { text-align:center; padding:10px 14px; border-radius:24px; }
@@ -46,7 +49,7 @@
   #go { margin:8px 0 0; }
 
   /* Controles */
-  button { font:inherit; font-weight:700; width:100%; padding:15px; margin:0 0 10px; border:0; border-radius:18px; background:linear-gradient(180deg,#8ff0b6,#5fd196); color:#06231a;
+  button { font:inherit; font-weight:700; width:100%; padding:15px; margin:0 0 10px; border:0; border-radius:18px; background:linear-gradient(180deg,#ffb86b,#ff8a3d); color:#2b1400;
            box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 6px 16px rgba(0,0,0,.25); transition:transform .2s cubic-bezier(.2,.9,.25,1),opacity .2s; }
   button:active { transform:scale(.96); }
   button.sec { background:rgba(255,255,255,.14); color:var(--texto); box-shadow:inset 0 1px 0 rgba(255,255,255,.3); }
@@ -66,20 +69,27 @@
   .fila button { width:auto; margin:0; padding:8px 14px; border-radius:14px; background:rgba(255,255,255,.14); color:var(--aviso); box-shadow:inset 0 1px 0 rgba(255,255,255,.3); }
   #resumen { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:10px; }
   .caja { background:rgba(255,255,255,.1); border:1px solid rgba(255,255,255,.16); border-radius:18px; padding:10px 2px; text-align:center; font-size:.78rem; }
-  .caja b { display:block; font-size:1.3rem; color:var(--ok); }
+  .caja b { display:block; font-size:1.3rem; color:var(--acento); }
   #manualMsg { font-weight:700; font-size:1.2rem; text-align:center; min-height:1.5em; margin:8px 0; }
-  #pinCaja { position:fixed; inset:0; z-index:10; background:rgba(6,18,14,.72); -webkit-backdrop-filter:blur(28px); backdrop-filter:blur(28px); display:flex; flex-direction:column; justify-content:center; padding:28px; }
+  #pinCaja { position:fixed; inset:0; z-index:10; background:rgba(8,9,14,.75); -webkit-backdrop-filter:blur(28px); backdrop-filter:blur(28px); display:flex; flex-direction:column; justify-content:center; padding:28px; }
   #pinCaja p { font-size:1.25rem; font-weight:700; text-align:center; }
   #pinIn { text-align:center; font-size:1.6rem; letter-spacing:.4em; }
-  .pill { position:fixed; z-index:4; top:calc(env(safe-area-inset-top) + 10px); left:14px; width:auto; height:40px; padding:0 16px; margin:0; border-radius:20px; font-size:.82rem; font-weight:600;
-          background:var(--vidrio); color:var(--texto); -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); border:1px solid rgba(255,255,255,.25); box-shadow:inset 0 1px 0 rgba(255,255,255,.3); }
+  .pill { position:fixed; z-index:4; top:calc(env(safe-area-inset-top) + 14px); left:20px; width:auto; height:44px; padding:0 16px; margin:0; border-radius:22px; font-size:.82rem; font-weight:600;
+          background:rgba(255,255,255,.16); color:var(--texto); border:1px solid rgba(255,255,255,.22); box-shadow:inset 0 1px 0 rgba(255,255,255,.3); }
   .paso { margin:0 0 10px; opacity:.7; font-size:.85rem; font-weight:600; }
+  #marca { position:fixed; z-index:3; top:calc(env(safe-area-inset-top) + 8px); left:14px; right:14px; height:56px; display:flex; align-items:center; justify-content:center; gap:8px;
+           border-radius:28px; background:var(--vidrio); -webkit-backdrop-filter:blur(18px) saturate(1.7); backdrop-filter:blur(18px) saturate(1.7);
+           border:1px solid rgba(255,255,255,.2); box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 8px 26px rgba(0,0,0,.28); }
+  #marca .logo { width:36px; height:36px; border-radius:50%; display:grid; place-items:center; font-size:1.25rem; line-height:1;
+                 background:linear-gradient(180deg,#ffb86b,#ff8a3d); box-shadow:inset 0 1px 0 rgba(255,255,255,.5); }
+  #marca b { font-family:'Fraunces',Georgia,'Times New Roman',serif; font-style:italic; font-weight:700; font-size:1.45rem; letter-spacing:.01em; }
 </style>
 </head>
 <body class="cam">
   <div id="stage"><video id="v" autoplay playsinline muted></video><canvas id="c"></canvas></div>
+  <div id="marca"><span class="logo" aria-hidden="true">🍽️</span><b>Concresur</b></div>
   <button id="recam" aria-label="Reiniciar cámara" hidden>↻</button>
-  <button id="btnManual" class="pill" hidden>Registro manual</button>
+  <button id="btnManual" class="pill" aria-label="Registro manual" hidden>Manual</button>
   <button id="cancelarCap" class="pill" hidden>Cancelar</button>
   <nav hidden id="nav">
     <button data-v="servicio" class="on"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Servicio</span></button>
@@ -302,7 +312,7 @@ function mostrar(nueva) {
   vista = nueva;
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x.dataset.v === vista));
   const cam = vista === 'servicio' || vista === 'inscribir';
-  document.body.classList.toggle('cam', cam); $('card').hidden = !cam; $('recam').hidden = !cam; $('cancelarCap').hidden = true;
+  document.body.classList.toggle('cam', cam); $('card').hidden = !cam; $('recam').hidden = !cam; $('marca').hidden = !cam; $('cancelarCap').hidden = true;
   $('stage').hidden = !cam; msg.hidden = !cam; info.hidden = !cam;
   $('cuenta').hidden = vista !== 'servicio';
   $('btnManual').hidden = vista !== 'servicio';
@@ -617,7 +627,7 @@ function pintarLista() {
       if (!confirm('¿Eliminar a ' + p.nombre + '?')) return;
       await pedir(tienda('readwrite').delete(p.id)); await cargar();
     });
-    const o = document.createElement('button'); o.textContent = p.ocupacion; o.style.color = 'var(--ok)';
+    const o = document.createElement('button'); o.textContent = p.ocupacion; o.style.color = 'var(--acento)';
     o.addEventListener('click', async () => {
       p.ocupacion = p.ocupacion === 'Trabajador' ? 'Visitante' : 'Trabajador';
       await pedir(tienda('readwrite').put(p)); await cargar();
