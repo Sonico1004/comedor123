@@ -52,7 +52,7 @@
   button.sec { background:rgba(255,255,255,.14); color:var(--texto); box-shadow:inset 0 1px 0 rgba(255,255,255,.3); }
   button:disabled { opacity:.5; }
   button:focus-visible, input:focus-visible { outline:3px solid var(--texto); outline-offset:2px; }
-  input { font:inherit; width:100%; padding:13px 14px; margin-bottom:8px; border-radius:16px; border:1px solid rgba(255,255,255,.2); background:rgba(255,255,255,.1); color:var(--texto); }
+  input, select { font:inherit; width:100%; padding:13px 14px; margin-bottom:8px; border-radius:16px; border:1px solid rgba(255,255,255,.2); background:rgba(255,255,255,.1); color:var(--texto); }
   input::placeholder { color:rgba(255,255,255,.5); }
 
   /* Pantallas con título grande */
@@ -64,9 +64,9 @@
   .fila { display:flex; align-items:center; gap:10px; padding:11px 0; border-bottom:1px solid rgba(255,255,255,.14); }
   .fila div { flex:1; } .fila small { opacity:.7; }
   .fila button { width:auto; margin:0; padding:8px 14px; border-radius:14px; background:rgba(255,255,255,.14); color:var(--aviso); box-shadow:inset 0 1px 0 rgba(255,255,255,.3); }
-  #resumen { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-bottom:10px; }
+  #resumen { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:10px; }
   .caja { background:rgba(255,255,255,.1); border:1px solid rgba(255,255,255,.16); border-radius:18px; padding:10px 2px; text-align:center; font-size:.78rem; }
-  .caja b { display:block; font-size:1.5rem; color:var(--ok); }
+  .caja b { display:block; font-size:1.3rem; color:var(--ok); }
   #manualMsg { font-weight:700; font-size:1.2rem; text-align:center; min-height:1.5em; margin:8px 0; }
   #pinCaja { position:fixed; inset:0; z-index:10; background:rgba(6,18,14,.72); -webkit-backdrop-filter:blur(28px); backdrop-filter:blur(28px); display:flex; flex-direction:column; justify-content:center; padding:28px; }
   #pinCaja p { font-size:1.25rem; font-weight:700; text-align:center; }
@@ -99,6 +99,7 @@
     <p class="paso">Paso 1 de 2 · Datos de la persona</p>
     <input id="nombre" placeholder="Nombre completo" autocomplete="off">
     <input id="codigo" placeholder="Código o documento (opcional)" autocomplete="off">
+    <select id="ocupacion" aria-label="Ocupación"><option>Trabajador</option><option>Visitante</option></select>
     <button id="cap">Continuar a la captura</button>
   </div>
 
@@ -171,10 +172,11 @@ function abrirDB() {
     r.onerror = () => no(r.error);
   });
 }
-async function cargar() { personas = await pedir(tienda('readonly').getAll()); pintarLista(); }
+async function cargar() { personas = (await pedir(tienda('readonly').getAll())).map(p => ({ ...p, ocupacion: p.ocupacion || 'Trabajador' })); pintarLista(); }
 
 /* ---- Comidas y registros ---- */
 const NOMBRES = { desayuno: 'Desayuno', almuerzo: 'Almuerzo', cena: 'Cena' };
+const ocup = x => x.ocupacion || 'Trabajador';
 let horarios = { desayuno: ['05:00', '10:00'], almuerzo: ['11:00', '15:00'], cena: ['17:30', '21:30'] };
 try { Object.assign(horarios, JSON.parse(localStorage.getItem('horarios') || '{}')); } catch (e) {}
 const aMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
@@ -189,7 +191,7 @@ async function registrar(p, comida, manual) {
   const clave = p.id + '|' + fechaHoy + '|' + comida;
   const previo = hoy.find(x => x.clave === clave);
   if (previo) return { ok: false, previo };
-  const reg = { clave, personaId: p.id, nombre: p.nombre, fecha: fechaHoy, comida, hora: new Date().toTimeString().slice(0, 5), manual: !!manual };
+  const reg = { clave, personaId: p.id, nombre: p.nombre, fecha: fechaHoy, comida, hora: new Date().toTimeString().slice(0, 5), manual: !!manual, ocupacion: ocup(p) };
   try { await pedir(tiendaReg('readwrite').add(reg)); } catch (e) { return { ok: false, previo: reg }; }
   hoy.push(reg); return { ok: true, reg };
 }
@@ -219,12 +221,22 @@ function pintarHorarios() {
 pintarHorarios();
 
 /* ---- Cámara estable ---- */
-let reiniciando = false, ultimoT = -1;
+let reiniciando = false, ultimoT = -1, fallos = 0;
+const tope = pr => Promise.race([pr, new Promise((_, no) => setTimeout(() => no(new Error('La detección tardó demasiado')), 6000))]);
+function recargar() {
+  try {
+    if (Date.now() - (+sessionStorage.getItem('ult') || 0) < 20000) { info.textContent = 'La detección falla: cierra y vuelve a abrir Safari.'; return; }
+    sessionStorage.setItem('ult', String(Date.now())); sessionStorage.setItem('auto', '1');
+  } catch (e) {}
+  location.reload();
+}
+document.addEventListener('pointerdown', () => { try { audio && audio.resume(); } catch (e) {} }, { passive: true });
 async function abrirCamara() {
   if (v.srcObject) v.srcObject.getTracks().forEach(t => t.stop());
   v.srcObject = await navigator.mediaDevices.getUserMedia({
     video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
   await v.play();
+  if (v.videoWidth) { c.width = v.videoWidth; c.height = v.videoHeight; }
 }
 async function pedirPantalla() { try { await navigator.wakeLock.request('screen'); } catch (e) {} }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { pedirPantalla(); if (v.srcObject) v.play().catch(() => {}); } });
@@ -341,7 +353,8 @@ async function ciclo() {
   if ((vista === 'servicio' || vista === 'inscribir') && !ocupado) {
     try {
       const t0 = performance.now();
-      const caras = await faceapi.detectAllFaces(v, opts);
+      const caras = await tope(faceapi.detectAllFaces(v, opts));
+      if (v.videoWidth && (c.width !== v.videoWidth || c.height !== v.videoHeight)) { c.width = v.videoWidth; c.height = v.videoHeight; }
       const ctx = c.getContext('2d');
       ctx.clearRect(0, 0, c.width, c.height);
       ctx.lineWidth = 4; ctx.strokeStyle = '#7be0a4';
@@ -354,12 +367,12 @@ async function ciclo() {
         if (resultado && Date.now() < resultado.hasta) { texto = resultado.texto; color = resultado.color; }
         else if (caras.length > 1) { texto = 'Pasa de a una persona'; color = 'var(--aviso)'; candidato = null; ventana = []; vivoHasta = 0; }
         else if (caras.length === 1 && exigirVida && Date.now() >= vivoHasta) {
-          const l = await faceapi.detectSingleFace(v, opts).withFaceLandmarks();
+          const l = await tope(faceapi.detectSingleFace(v, opts).withFaceLandmarks());
           if (l) muestraVida(l);
           texto = 'Parpadea o gira un poco la cabeza'; color = 'var(--aviso)';
         }
         else if (caras.length === 1) {
-          const r = await faceapi.detectSingleFace(v, opts).withFaceLandmarks().withFaceDescriptor();
+          const r = await tope(faceapi.detectSingleFace(v, opts).withFaceLandmarks().withFaceDescriptor());
           if (r) {
             const m = identificar(r.descriptor);
             info.textContent = 'Distancia ' + (m.dist < 9 ? m.dist.toFixed(2) : '-') + ' · ' + Math.round(performance.now() - t0) + ' ms · ' + faceapi.tf.getBackend();
@@ -381,7 +394,8 @@ async function ciclo() {
         } else { candidato = null; ventana = []; vivoHasta = 0; }
         msg.textContent = texto; msg.style.color = color;
       }
-    } catch (e) { info.textContent = 'Error: ' + e.message; }
+      fallos = 0;
+    } catch (e) { info.textContent = 'Error: ' + e.message; if (++fallos >= 3) recargar(); }
   }
   setTimeout(ciclo, 100);
 }
@@ -415,7 +429,7 @@ $('cap').addEventListener('click', async () => {
       msg.style.color = 'var(--aviso)'; msg.textContent = 'No inscrito: se parece a ' + dup.p.nombre; info.textContent = 'Distancia ' + dup.dist.toFixed(2);
     }
     else if (muestras.length === MUESTRAS) {
-      await pedir(tienda('readwrite').add({ nombre, codigo: $('codigo').value.trim(), descriptores: muestras }));
+      await pedir(tienda('readwrite').add({ nombre, codigo: $('codigo').value.trim(), ocupacion: $('ocupacion').value, descriptores: muestras }));
       await cargar();
       msg.style.color = 'var(--ok)'; msg.textContent = 'Guardado: ' + nombre;
       $('nombre').value = ''; $('codigo').value = '';
@@ -432,8 +446,8 @@ const csvCelda = t => '"' + String(t == null ? '' : t).replace(/"/g, '""') + '"'
 function aCSV(regs) {
   const cod = {}; personas.forEach(p => { cod[p.id] = p.codigo || ''; });
   const filas = regs.slice().sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora))
-    .map(x => [x.fecha, x.hora, NOMBRES[x.comida], x.nombre, cod[x.personaId], x.manual ? 'Manual' : 'Facial'].map(csvCelda).join(';'));
-  return ['Fecha;Hora;Comida;Nombre;Código;Método'].concat(filas).join('\r\n');
+    .map(x => [x.fecha, x.hora, NOMBRES[x.comida], x.nombre, cod[x.personaId], ocup(x), x.manual ? 'Manual' : 'Facial'].map(csvCelda).join(';'));
+  return ['Fecha;Hora;Comida;Nombre;Código;Ocupación;Método'].concat(filas).join('\r\n');
 }
 async function compartir(nombre, blob, tipo) {
   try {
@@ -447,9 +461,9 @@ async function pintarReporte() {
   const dia = $('dia').value || fechaDe(new Date());
   verRegs = (await pedir(tiendaReg('readonly').index('fecha').getAll(dia))).sort((a, b) => b.hora.localeCompare(a.hora));
   const r = $('resumen'); r.textContent = '';
-  Object.keys(NOMBRES).map(k => [k, NOMBRES[k]]).concat([[null, 'Total']]).forEach(([k, t]) => {
+  Object.keys(NOMBRES).map(k => [NOMBRES[k], x => x.comida === k]).concat([['Trabajadores', x => ocup(x) === 'Trabajador'], ['Visitantes', x => ocup(x) === 'Visitante'], ['Total', () => true]]).forEach(([t, f]) => {
     const d = document.createElement('div'); d.className = 'caja';
-    const n = document.createElement('b'); n.textContent = k ? verRegs.filter(x => x.comida === k).length : verRegs.length;
+    const n = document.createElement('b'); n.textContent = verRegs.filter(f).length;
     d.append(n, t); r.append(d);
   });
   const l = $('regs'); l.textContent = '';
@@ -457,7 +471,7 @@ async function pintarReporte() {
   verRegs.forEach(x => {
     const f = document.createElement('div'); f.className = 'fila';
     const d = document.createElement('div'); d.textContent = x.nombre;
-    const s = document.createElement('small'); s.textContent = x.hora + ' · ' + NOMBRES[x.comida] + (x.manual ? ' · manual' : '');
+    const s = document.createElement('small'); s.textContent = x.hora + ' · ' + NOMBRES[x.comida] + ' · ' + ocup(x) + (x.manual ? ' · manual' : '');
     d.append(document.createElement('br'), s);
     const b = document.createElement('button'); b.textContent = 'Anular';
     b.addEventListener('click', async () => {
@@ -548,8 +562,8 @@ $('cerrarManual').addEventListener('click', () => entrar('servicio'));
 /* ---- Lista de personas en CSV ---- */
 $('expPers').addEventListener('click', () => {
   if (!personas.length) { alert('Aún no hay personas inscritas.'); return; }
-  const filas = personas.slice().sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => [p.nombre, p.codigo].map(csvCelda).join(';'));
-  entregar('comedor-personas-' + fechaDe(new Date()) + '.csv', ['Nombre;Código'].concat(filas).join('\r\n'));
+  const filas = personas.slice().sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => [p.nombre, p.codigo, p.ocupacion].map(csvCelda).join(';'));
+  entregar('comedor-personas-' + fechaDe(new Date()) + '.csv', ['Nombre;Código;Ocupación'].concat(filas).join('\r\n'));
 });
 
 /* ---- Reporte mensual en Excel ---- */
@@ -562,21 +576,23 @@ $('expMes').addEventListener('click', async () => {
   const [anio, m] = mes.split('-').map(Number), dias = new Date(anio, m, 0).getDate();
   const cod = {}; personas.forEach(p => { cod[p.id] = p.codigo || ''; });
   const ks = Object.keys(NOMBRES), suma = a => a.reduce((x, y) => x + y, 0);
-  const diario = [['Fecha', ...ks.map(k => NOMBRES[k]), 'Total']], tot = ks.map(() => 0);
+  const OC = ['Trabajador', 'Visitante'];
+  const diario = [['Fecha', ...ks.map(k => NOMBRES[k]), 'Trabajadores', 'Visitantes', 'Total']], tot = ks.map(() => 0).concat([0, 0]);
   for (let d = 1; d <= dias; d++) {
     const f = mes + '-' + String(d).padStart(2, '0');
-    const n = ks.map(k => regs.filter(x => x.fecha === f && x.comida === k).length);
+    const del = regs.filter(x => x.fecha === f);
+    const n = ks.map(k => del.filter(x => x.comida === k).length).concat(OC.map(o => del.filter(x => ocup(x) === o).length));
     n.forEach((c, i) => { tot[i] += c; });
-    diario.push([f, ...n, suma(n)]);
+    diario.push([f, ...n, del.length]);
   }
-  diario.push(['TOTAL DEL MES', ...tot, suma(tot)]);
+  diario.push(['TOTAL DEL MES', ...tot, regs.length]);
   const pp = {};
-  regs.forEach(x => { const o = pp[x.personaId] = pp[x.personaId] || { nombre: x.nombre, n: ks.map(() => 0) }; o.n[ks.indexOf(x.comida)]++; });
-  const porPersona = [['Nombre', 'Código', ...ks.map(k => NOMBRES[k]), 'Total']].concat(
-    Object.keys(pp).map(id => [pp[id].nombre, cod[id] || '', ...pp[id].n, suma(pp[id].n)]).sort((a, b) => a[0].localeCompare(b[0])));
-  const detalle = [['Fecha', 'Hora', 'Comida', 'Nombre', 'Código', 'Método']].concat(
+  regs.forEach(x => { const o = pp[x.personaId] = pp[x.personaId] || { nombre: x.nombre, oc: ocup(x), n: ks.map(() => 0) }; o.n[ks.indexOf(x.comida)]++; });
+  const porPersona = [['Nombre', 'Código', 'Ocupación', ...ks.map(k => NOMBRES[k]), 'Total']].concat(
+    Object.keys(pp).map(id => [pp[id].nombre, cod[id] || '', pp[id].oc, ...pp[id].n, suma(pp[id].n)]).sort((a, b) => a[0].localeCompare(b[0])));
+  const detalle = [['Fecha', 'Hora', 'Comida', 'Nombre', 'Código', 'Ocupación', 'Método']].concat(
     regs.slice().sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora))
-      .map(x => [x.fecha, x.hora, NOMBRES[x.comida], x.nombre, cod[x.personaId] || '', x.manual ? 'Manual' : 'Facial']));
+      .map(x => [x.fecha, x.hora, NOMBRES[x.comida], x.nombre, cod[x.personaId] || '', ocup(x), x.manual ? 'Manual' : 'Facial']));
   const wb = XLSX.utils.book_new();
   [['Resumen diario', diario, 0], ['Por persona', porPersona, 0], ['Detalle', detalle, 3]].forEach(([nombre, datos, anchaCol]) => {
     const hoja = XLSX.utils.aoa_to_sheet(datos);
@@ -601,11 +617,16 @@ function pintarLista() {
       if (!confirm('¿Eliminar a ' + p.nombre + '?')) return;
       await pedir(tienda('readwrite').delete(p.id)); await cargar();
     });
-    f.append(d, b); l.append(f);
+    const o = document.createElement('button'); o.textContent = p.ocupacion; o.style.color = 'var(--ok)';
+    o.addEventListener('click', async () => {
+      p.ocupacion = p.ocupacion === 'Trabajador' ? 'Visitante' : 'Trabajador';
+      await pedir(tienda('readwrite').put(p)); await cargar();
+    });
+    f.append(d, o, b); l.append(f);
   });
 }
 $('exp').addEventListener('click', () => {
-  const blob = new Blob([JSON.stringify(personas.map(({ nombre, codigo, descriptores }) => ({ nombre, codigo, descriptores })))], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify(personas.map(({ nombre, codigo, ocupacion, descriptores }) => ({ nombre, codigo, ocupacion, descriptores })))], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   a.download = 'comedor-copia-' + new Date().toISOString().slice(0, 10) + '.json'; a.click();
 });
@@ -618,6 +639,7 @@ $('archivo').addEventListener('change', async e => {
   } catch (err) { alert('No se pudo importar ese archivo.'); }
   e.target.value = '';
 });
+try { if (sessionStorage.getItem('auto')) { sessionStorage.removeItem('auto'); $('go').click(); } } catch (e) {}
 </script>
 </body>
 </html>
