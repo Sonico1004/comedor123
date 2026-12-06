@@ -106,6 +106,10 @@
     .t-nombre { font-size:18px; font-weight:700; word-wrap:break-word; }
     .t-pie { font-size:13px; }
   }
+  #perfil { margin:0 0 2px; font-weight:700; font-size:.95rem; color:var(--acento); }
+  .fila.wrap { flex-wrap:wrap; }
+  .fila .acc { flex:0 0 100%; display:flex; gap:8px; padding-top:2px; }
+  .fila .acc button { padding:6px 12px; font-size:.8rem; }
 </style>
 </head>
 <body class="cam">
@@ -123,6 +127,7 @@
   </nav>
   <div id="card">
     <p id="msg" role="status">Toca para iniciar</p>
+    <p id="perfil" hidden></p>
     <p id="cuenta"></p>
     <p id="info"></p>
     <button id="btnTicket" class="sec" hidden>🖨 Imprimir ticket</button>
@@ -134,6 +139,7 @@
     <input id="nombre" placeholder="Nombre completo" autocomplete="off">
     <input id="codigo" placeholder="Código o documento (opcional)" autocomplete="off">
     <select id="ocupacion" aria-label="Ocupación"><option>Trabajador</option><option>Visitante</option></select>
+    <select id="grupo" aria-label="Empresa"><option value="" disabled selected>Empresa: Contrata o Minería</option><option>Contrata</option><option>Minería</option></select>
     <button id="cap">Continuar a la captura</button>
   </div>
 
@@ -240,7 +246,7 @@ async function registrar(p, comida, manual) {
   const clave = p.id + '|' + fechaHoy + '|' + comida;
   const previo = hoy.find(x => x.clave === clave);
   if (previo) return { ok: false, previo };
-  const reg = { clave, personaId: p.id, nombre: p.nombre, fecha: fechaHoy, comida, hora: new Date().toTimeString().slice(0, 5), manual: !!manual, ocupacion: ocup(p),
+  const reg = { clave, personaId: p.id, nombre: p.nombre, fecha: fechaHoy, comida, hora: new Date().toTimeString().slice(0, 5), manual: !!manual, ocupacion: ocup(p), grupo: p.grupo || '',
     numero: Math.max(0, ...hoy.filter(x => x.comida === comida).map(x => x.numero || 0)) + 1 };
   try { await pedir(tiendaReg('readwrite').add(reg)); } catch (e) { return { ok: false, previo: reg }; }
   hoy.push(reg); return { ok: true, reg };
@@ -355,7 +361,7 @@ function mostrar(nueva) {
   document.body.classList.toggle('cam', cam); $('card').hidden = !cam; $('recam').hidden = !cam; $('marca').hidden = !cam; $('cancelarCap').hidden = true;
   $('stage').hidden = !cam; msg.hidden = !cam; info.hidden = !cam;
   $('cuenta').hidden = vista !== 'servicio';
-  $('btnManual').hidden = vista !== 'servicio'; $('btnTicket').hidden = true;
+  $('btnManual').hidden = vista !== 'servicio'; $('btnTicket').hidden = true; $('perfil').hidden = true;
   $('pInscribir').hidden = vista !== 'inscribir';
   $('pManual').hidden = vista !== 'manual';
   $('pPersonas').hidden = vista !== 'personas';
@@ -413,8 +419,8 @@ async function ciclo() {
         if (fechaDe(new Date()) !== fechaHoy) await cargarHoy();
         const comida = comidaActual();
         $('cuenta').textContent = comida ? NOMBRES[comida] + ': ' + hoy.filter(x => x.comida === comida).length + ' registrados hoy' : 'Fuera del horario de comidas';
-        let texto = 'Acércate y mira a la cámara', color = '';
-        if (resultado && Date.now() < resultado.hasta) { texto = resultado.texto; color = resultado.color; }
+        let texto = 'Acércate y mira a la cámara', color = '', sub = '';
+        if (resultado && Date.now() < resultado.hasta) { texto = resultado.texto; color = resultado.color; sub = resultado.sub; }
         else if (caras.length > 1) { texto = 'Pasa de a una persona'; color = 'var(--aviso)'; candidato = null; ventana = []; vivoHasta = 0; }
         else if (caras.length === 1 && exigirVida && Date.now() >= vivoHasta) {
           const l = await tope(faceapi.detectSingleFace(v, opts).withFaceLandmarks());
@@ -431,18 +437,19 @@ async function ciclo() {
             } else if (m.p && m.dist < UMBRAL) {
               if (candidato === m.p.id) {
                 candidato = null;
-                if (!comida) { texto = m.p.nombre + ': fuera de horario'; color = 'var(--aviso)'; pitar(false); }
+                if (!comida) { texto = m.p.nombre + ': fuera de horario'; color = 'var(--aviso)'; pitar(false); sub = perfilDe(m.p); }
                 else {
                   const g = await registrar(m.p, comida);
                   texto = g.ok ? m.p.nombre + ' ✓ ' + NOMBRES[comida] : 'Ya registrado: ' + m.p.nombre + ' (' + NOMBRES[comida] + ' ' + g.previo.hora + ')';
-                  color = g.ok ? 'var(--ok)' : 'var(--aviso)'; pitar(g.ok); if (g.ok) onRegistro(g.reg);
+                  color = g.ok ? 'var(--ok)' : 'var(--aviso)'; pitar(g.ok); sub = perfilDe(m.p); if (g.ok) onRegistro(g.reg);
                 }
-                resultado = { texto, color, hasta: Date.now() + 2500 }; vivoHasta = 0; ventana = [];
-              } else { candidato = m.p.id; texto = m.p.nombre + '…'; }
+                resultado = { texto, color, sub, hasta: Date.now() + 2500 }; vivoHasta = 0; ventana = [];
+              } else { candidato = m.p.id; texto = m.p.nombre + '…'; sub = perfilDe(m.p); }
             } else { candidato = null; texto = 'No reconocido'; color = 'var(--aviso)'; }
           }
         } else { candidato = null; ventana = []; vivoHasta = 0; }
         msg.textContent = texto; msg.style.color = color;
+        $('perfil').textContent = sub; $('perfil').hidden = !sub;
         $('btnTicket').hidden = !(ticketModo !== 'off' && ultimoReg && Date.now() < ticketHasta);
       }
       fallos = 0;
@@ -455,6 +462,7 @@ async function ciclo() {
 $('cap').addEventListener('click', async () => {
   const nombre = $('nombre').value.trim();
   if (!nombre) { msg.style.color = 'var(--aviso)'; msg.textContent = 'Escribe el nombre primero'; return; }
+  if (!$('grupo').value) { msg.style.color = 'var(--aviso)'; msg.textContent = 'Elige Contrata o Minería'; return; }
   ocupado = true; cancelar = false; muestras = [];
   $('pInscribir').hidden = true; $('cancelarCap').hidden = false;
   const ctx = c.getContext('2d');
@@ -480,10 +488,10 @@ $('cap').addEventListener('click', async () => {
       msg.style.color = 'var(--aviso)'; msg.textContent = 'No inscrito: se parece a ' + dup.p.nombre; info.textContent = 'Distancia ' + dup.dist.toFixed(2);
     }
     else if (muestras.length === MUESTRAS) {
-      await pedir(tienda('readwrite').add({ nombre, codigo: $('codigo').value.trim(), ocupacion: $('ocupacion').value, descriptores: muestras }));
+      await pedir(tienda('readwrite').add({ nombre, codigo: $('codigo').value.trim(), ocupacion: $('ocupacion').value, grupo: $('grupo').value, descriptores: muestras }));
       await cargar();
       msg.style.color = 'var(--ok)'; msg.textContent = 'Guardado: ' + nombre;
-      $('nombre').value = ''; $('codigo').value = '';
+      $('nombre').value = ''; $('codigo').value = ''; $('grupo').value = '';
     } else { msg.style.color = 'var(--aviso)'; msg.textContent = 'No se completó. Prueba con más luz.'; }
   } catch (e) { info.textContent = 'Error: ' + e.message; }
   ctx.clearRect(0, 0, c.width, c.height);
@@ -497,8 +505,8 @@ const csvCelda = t => '"' + String(t == null ? '' : t).replace(/"/g, '""') + '"'
 function aCSV(regs) {
   const cod = {}; personas.forEach(p => { cod[p.id] = p.codigo || ''; });
   const filas = regs.slice().sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora))
-    .map(x => [x.fecha, x.hora, NOMBRES[x.comida], x.nombre, cod[x.personaId], ocup(x), x.manual ? 'Manual' : 'Facial', x.numero || ''].map(csvCelda).join(';'));
-  return ['Fecha;Hora;Comida;Nombre;Código;Ocupación;Método;Ticket'].concat(filas).join('\r\n');
+    .map(x => [x.fecha, x.hora, NOMBRES[x.comida], x.nombre, cod[x.personaId], ocup(x), x.grupo || '', x.manual ? 'Manual' : 'Facial', x.numero || ''].map(csvCelda).join(';'));
+  return ['Fecha;Hora;Comida;Nombre;Código;Ocupación;Empresa;Método;Ticket'].concat(filas).join('\r\n');
 }
 async function compartir(nombre, blob, tipo) {
   try {
@@ -522,7 +530,7 @@ async function pintarReporte() {
   verRegs.forEach(x => {
     const f = document.createElement('div'); f.className = 'fila';
     const d = document.createElement('div'); d.textContent = x.nombre;
-    const s = document.createElement('small'); s.textContent = x.hora + ' · ' + NOMBRES[x.comida] + ' · ' + ocup(x) + (x.numero ? ' · N° ' + x.numero : '') + (x.manual ? ' · manual' : '');
+    const s = document.createElement('small'); s.textContent = x.hora + ' · ' + NOMBRES[x.comida] + ' · ' + ocup(x) + (x.grupo ? ' · ' + x.grupo : '') + (x.numero ? ' · N° ' + x.numero : '') + (x.manual ? ' · manual' : '');
     d.append(document.createElement('br'), s);
     const b = document.createElement('button'); b.textContent = 'Anular';
     b.addEventListener('click', async () => {
@@ -602,7 +610,7 @@ function pintarBuscar() {
       if (fechaDe(new Date()) !== fechaHoy) await cargarHoy();
       const g = await registrar(p, comida, true);
       mm.style.color = g.ok ? 'var(--ok)' : 'var(--aviso)';
-      mm.textContent = g.ok ? p.nombre + ' ✓ ' + NOMBRES[comida] : 'Ya registrado: ' + p.nombre + ' (' + g.previo.hora + ')';
+      mm.textContent = g.ok ? p.nombre + ' ✓ ' + NOMBRES[comida] + ' · ' + perfilDe(p) : 'Ya registrado: ' + p.nombre + ' (' + g.previo.hora + ')';
       pitar(g.ok);
       if (g.ok) { onRegistro(g.reg); $('btnTicketM').hidden = ticketModo === 'off'; }
     });
@@ -616,8 +624,8 @@ $('cerrarManual').addEventListener('click', () => entrar('servicio'));
 /* ---- Lista de personas en CSV ---- */
 $('expPers').addEventListener('click', () => {
   if (!personas.length) { alert('Aún no hay personas inscritas.'); return; }
-  const filas = personas.slice().sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => [p.nombre, p.codigo, p.ocupacion].map(csvCelda).join(';'));
-  entregar('comedor-personas-' + fechaDe(new Date()) + '.csv', ['Nombre;Código;Ocupación'].concat(filas).join('\r\n'));
+  const filas = personas.slice().sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => [p.nombre, p.codigo, p.ocupacion, p.grupo].map(csvCelda).join(';'));
+  entregar('comedor-personas-' + fechaDe(new Date()) + '.csv', ['Nombre;Código;Ocupación;Empresa'].concat(filas).join('\r\n'));
 });
 
 /* ---- Reporte mensual en Excel ---- */
@@ -641,12 +649,12 @@ $('expMes').addEventListener('click', async () => {
   }
   diario.push(['TOTAL DEL MES', ...tot, regs.length]);
   const pp = {};
-  regs.forEach(x => { const o = pp[x.personaId] = pp[x.personaId] || { nombre: x.nombre, oc: ocup(x), n: ks.map(() => 0) }; o.n[ks.indexOf(x.comida)]++; });
-  const porPersona = [['Nombre', 'Código', 'Ocupación', ...ks.map(k => NOMBRES[k]), 'Total']].concat(
-    Object.keys(pp).map(id => [pp[id].nombre, cod[id] || '', pp[id].oc, ...pp[id].n, suma(pp[id].n)]).sort((a, b) => a[0].localeCompare(b[0])));
-  const detalle = [['Fecha', 'Hora', 'Comida', 'Nombre', 'Código', 'Ocupación', 'Método', 'Ticket']].concat(
+  regs.forEach(x => { const o = pp[x.personaId] = pp[x.personaId] || { nombre: x.nombre, oc: ocup(x), gr: x.grupo || '', n: ks.map(() => 0) }; o.n[ks.indexOf(x.comida)]++; });
+  const porPersona = [['Nombre', 'Código', 'Ocupación', 'Empresa', ...ks.map(k => NOMBRES[k]), 'Total']].concat(
+    Object.keys(pp).map(id => [pp[id].nombre, cod[id] || '', pp[id].oc, pp[id].gr, ...pp[id].n, suma(pp[id].n)]).sort((a, b) => a[0].localeCompare(b[0])));
+  const detalle = [['Fecha', 'Hora', 'Comida', 'Nombre', 'Código', 'Ocupación', 'Empresa', 'Método', 'Ticket']].concat(
     regs.slice().sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora))
-      .map(x => [x.fecha, x.hora, NOMBRES[x.comida], x.nombre, cod[x.personaId] || '', ocup(x), x.manual ? 'Manual' : 'Facial', x.numero || '']));
+      .map(x => [x.fecha, x.hora, NOMBRES[x.comida], x.nombre, cod[x.personaId] || '', ocup(x), x.grupo || '', x.manual ? 'Manual' : 'Facial', x.numero || '']));
   const wb = XLSX.utils.book_new();
   [['Resumen diario', diario, 0], ['Por persona', porPersona, 0], ['Detalle', detalle, 3]].forEach(([nombre, datos, anchaCol]) => {
     const hoja = XLSX.utils.aoa_to_sheet(datos);
@@ -664,11 +672,12 @@ function imprimirTicket(reg) {
   $('tNum').textContent = reg.numero ? String(reg.numero).padStart(3, '0') : '-';
   $('tComida').textContent = NOMBRES[reg.comida];
   $('tNombre').textContent = reg.nombre;
-  $('tOcup').textContent = ocup(reg);
+  $('tOcup').textContent = [ocup(reg), reg.grupo].filter(Boolean).join(' · ');
   $('tFecha').textContent = reg.fecha.split('-').reverse().join('/') + '  ' + reg.hora;
   $('tMetodo').textContent = reg.manual ? 'Registro manual' : 'Reconocimiento facial';
   window.print();
 }
+const perfilDe = p => [ocup(p), p.grupo].filter(Boolean).join(' · ');
 function onRegistro(reg) {
   ultimoReg = reg; ticketHasta = Date.now() + 10000;
   if (ticketModo === 'auto') { try { imprimirTicket(reg); } catch (e) {} }
@@ -697,11 +706,17 @@ function pintarLista() {
       p.ocupacion = p.ocupacion === 'Trabajador' ? 'Visitante' : 'Trabajador';
       await pedir(tienda('readwrite').put(p)); await cargar();
     });
-    f.append(d, o, b); l.append(f);
+    const g = document.createElement('button'); g.textContent = p.grupo || 'Asignar empresa'; g.style.color = 'var(--acento)';
+    g.addEventListener('click', async () => {
+      p.grupo = p.grupo === 'Contrata' ? 'Minería' : 'Contrata';
+      await pedir(tienda('readwrite').put(p)); await cargar();
+    });
+    const acc = document.createElement('div'); acc.className = 'acc'; acc.append(o, g);
+    f.classList.add('wrap'); f.append(d, b, acc); l.append(f);
   });
 }
 $('exp').addEventListener('click', () => {
-  const blob = new Blob([JSON.stringify(personas.map(({ nombre, codigo, ocupacion, descriptores }) => ({ nombre, codigo, ocupacion, descriptores })))], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify(personas.map(({ nombre, codigo, ocupacion, grupo, descriptores }) => ({ nombre, codigo, ocupacion, grupo, descriptores })))], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   a.download = 'comedor-copia-' + new Date().toISOString().slice(0, 10) + '.json'; a.click();
 });
