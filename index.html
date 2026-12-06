@@ -91,6 +91,21 @@
   .duo { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px; }
   .duo > * { margin:0; min-width:0; }
   .duo button { padding:13px 6px; font-size:.9rem; }
+  #btnTicket { margin:8px 0 0; }
+  #ticket { display:none; }
+  @media print {
+    @page { margin:0; }
+    html, body { height:auto; background:#fff !important; color:#000; padding:0; display:block; }
+    body > *:not(#ticket) { display:none !important; }
+    #ticket { display:block; width:70mm; margin:0 auto; padding:4mm 0 8mm; text-align:center; color:#000; font:14px/1.35 -apple-system,Helvetica,Arial,sans-serif; }
+    #ticket hr { border:0; border-top:1px dashed #000; margin:3mm 0; }
+    .t-marca { font:italic 700 24px Georgia,'Fraunces',serif; }
+    .t-sub { letter-spacing:.3em; font-size:11px; }
+    .t-num { font-size:34px; font-weight:800; line-height:1.1; }
+    .t-comida { font-size:18px; font-weight:700; text-transform:uppercase; }
+    .t-nombre { font-size:18px; font-weight:700; word-wrap:break-word; }
+    .t-pie { font-size:13px; }
+  }
 </style>
 </head>
 <body class="cam">
@@ -110,6 +125,7 @@
     <p id="msg" role="status">Toca para iniciar</p>
     <p id="cuenta"></p>
     <p id="info"></p>
+    <button id="btnTicket" class="sec" hidden>🖨 Imprimir ticket</button>
     <button id="go">Iniciar cámara</button>
   </div>
 
@@ -124,6 +140,7 @@
   <div id="pManual" hidden>
     <input id="buscar" placeholder="Buscar por nombre o código" autocomplete="off">
     <p id="manualMsg" role="status"></p>
+    <button id="btnTicketM" class="sec" hidden>🖨 Imprimir ticket</button>
     <div id="resultados"></div>
     <button id="cerrarManual" class="sec">Volver al servicio</button>
   </div>
@@ -141,6 +158,7 @@
     <div id="horarios"></div>
     <label class="fila"><div>Exigir prueba de vida (parpadear o girar la cabeza)</div>
       <input id="vida" type="checkbox" style="width:28px;height:28px;margin:0;padding:0"></label>
+    <select id="ticketModo" aria-label="Tickets"><option value="off">Tickets apagados</option><option value="boton">Tickets: botón para imprimir</option><option value="auto">Tickets: imprimir automático</option></select>
     <p id="pinEstado"></p>
     <button id="pinCambiar" class="sec">Crear o cambiar PIN</button>
     <button id="pinQuitar" class="sec">Quitar PIN</button>
@@ -153,6 +171,21 @@
     <button id="imp" class="sec">Importar copia de seguridad</button>
     <input id="archivo" type="file" accept=".json" hidden>
   </div>
+
+<div id="ticket" aria-hidden="true">
+  <div class="t-marca">Concresur</div>
+  <div class="t-sub">COMEDOR</div>
+  <hr>
+  <div class="t-num">N° <span id="tNum"></span></div>
+  <div class="t-comida" id="tComida"></div>
+  <div class="t-nombre" id="tNombre"></div>
+  <div id="tOcup"></div>
+  <hr>
+  <div id="tFecha"></div>
+  <div id="tMetodo"></div>
+  <hr>
+  <div class="t-pie">¡Buen provecho!</div>
+</div>
 
 <div id="pinCaja" hidden>
   <p id="pinTexto"></p>
@@ -207,7 +240,8 @@ async function registrar(p, comida, manual) {
   const clave = p.id + '|' + fechaHoy + '|' + comida;
   const previo = hoy.find(x => x.clave === clave);
   if (previo) return { ok: false, previo };
-  const reg = { clave, personaId: p.id, nombre: p.nombre, fecha: fechaHoy, comida, hora: new Date().toTimeString().slice(0, 5), manual: !!manual, ocupacion: ocup(p) };
+  const reg = { clave, personaId: p.id, nombre: p.nombre, fecha: fechaHoy, comida, hora: new Date().toTimeString().slice(0, 5), manual: !!manual, ocupacion: ocup(p),
+    numero: Math.max(0, ...hoy.filter(x => x.comida === comida).map(x => x.numero || 0)) + 1 };
   try { await pedir(tiendaReg('readwrite').add(reg)); } catch (e) { return { ok: false, previo: reg }; }
   hoy.push(reg); return { ok: true, reg };
 }
@@ -321,7 +355,7 @@ function mostrar(nueva) {
   document.body.classList.toggle('cam', cam); $('card').hidden = !cam; $('recam').hidden = !cam; $('marca').hidden = !cam; $('cancelarCap').hidden = true;
   $('stage').hidden = !cam; msg.hidden = !cam; info.hidden = !cam;
   $('cuenta').hidden = vista !== 'servicio';
-  $('btnManual').hidden = vista !== 'servicio';
+  $('btnManual').hidden = vista !== 'servicio'; $('btnTicket').hidden = true;
   $('pInscribir').hidden = vista !== 'inscribir';
   $('pManual').hidden = vista !== 'manual';
   $('pPersonas').hidden = vista !== 'personas';
@@ -330,7 +364,7 @@ function mostrar(nueva) {
   if (vista === 'reportes') { $('dia').value = $('dia').value || fechaDe(new Date()); $('mes').value = $('mes').value || fechaDe(new Date()).slice(0, 7); pintarReporte(); }
   if (vista === 'inscribir') { msg.style.color = ''; msg.textContent = 'Escribe los datos y toca Continuar'; }
   if (vista === 'servicio') { msg.style.color = ''; msg.textContent = ''; resultado = null; candidato = null; }
-  if (vista === 'manual') { $('buscar').value = ''; $('manualMsg').textContent = ''; pintarBuscar(); }
+  if (vista === 'manual') { $('btnTicketM').hidden = true; $('buscar').value = ''; $('manualMsg').textContent = ''; pintarBuscar(); }
 }
 async function entrar(v) {
   if (v !== 'servicio' && v !== 'manual' && pinGuardado() && !desbloqueado) {
@@ -401,7 +435,7 @@ async function ciclo() {
                 else {
                   const g = await registrar(m.p, comida);
                   texto = g.ok ? m.p.nombre + ' ✓ ' + NOMBRES[comida] : 'Ya registrado: ' + m.p.nombre + ' (' + NOMBRES[comida] + ' ' + g.previo.hora + ')';
-                  color = g.ok ? 'var(--ok)' : 'var(--aviso)'; pitar(g.ok);
+                  color = g.ok ? 'var(--ok)' : 'var(--aviso)'; pitar(g.ok); if (g.ok) onRegistro(g.reg);
                 }
                 resultado = { texto, color, hasta: Date.now() + 2500 }; vivoHasta = 0; ventana = [];
               } else { candidato = m.p.id; texto = m.p.nombre + '…'; }
@@ -409,6 +443,7 @@ async function ciclo() {
           }
         } else { candidato = null; ventana = []; vivoHasta = 0; }
         msg.textContent = texto; msg.style.color = color;
+        $('btnTicket').hidden = !(ticketModo !== 'off' && ultimoReg && Date.now() < ticketHasta);
       }
       fallos = 0;
     } catch (e) { info.textContent = 'Error: ' + e.message; if (++fallos >= 3) recargar(); }
@@ -462,8 +497,8 @@ const csvCelda = t => '"' + String(t == null ? '' : t).replace(/"/g, '""') + '"'
 function aCSV(regs) {
   const cod = {}; personas.forEach(p => { cod[p.id] = p.codigo || ''; });
   const filas = regs.slice().sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora))
-    .map(x => [x.fecha, x.hora, NOMBRES[x.comida], x.nombre, cod[x.personaId], ocup(x), x.manual ? 'Manual' : 'Facial'].map(csvCelda).join(';'));
-  return ['Fecha;Hora;Comida;Nombre;Código;Ocupación;Método'].concat(filas).join('\r\n');
+    .map(x => [x.fecha, x.hora, NOMBRES[x.comida], x.nombre, cod[x.personaId], ocup(x), x.manual ? 'Manual' : 'Facial', x.numero || ''].map(csvCelda).join(';'));
+  return ['Fecha;Hora;Comida;Nombre;Código;Ocupación;Método;Ticket'].concat(filas).join('\r\n');
 }
 async function compartir(nombre, blob, tipo) {
   try {
@@ -487,14 +522,16 @@ async function pintarReporte() {
   verRegs.forEach(x => {
     const f = document.createElement('div'); f.className = 'fila';
     const d = document.createElement('div'); d.textContent = x.nombre;
-    const s = document.createElement('small'); s.textContent = x.hora + ' · ' + NOMBRES[x.comida] + ' · ' + ocup(x) + (x.manual ? ' · manual' : '');
+    const s = document.createElement('small'); s.textContent = x.hora + ' · ' + NOMBRES[x.comida] + ' · ' + ocup(x) + (x.numero ? ' · N° ' + x.numero : '') + (x.manual ? ' · manual' : '');
     d.append(document.createElement('br'), s);
     const b = document.createElement('button'); b.textContent = 'Anular';
     b.addEventListener('click', async () => {
       if (!confirm('¿Anular el registro de ' + x.nombre + ' (' + NOMBRES[x.comida] + ' ' + x.hora + ')?')) return;
       await pedir(tiendaReg('readwrite').delete(x.clave)); await cargarHoy(); await pintarReporte();
     });
-    f.append(d, b); l.append(f);
+    const t = document.createElement('button'); t.textContent = '🖨'; t.setAttribute('aria-label', 'Reimprimir ticket');
+    t.addEventListener('click', () => imprimirTicket(x));
+    f.append(d, t, b); l.append(f);
   });
 }
 $('dia').addEventListener('change', pintarReporte);
@@ -567,6 +604,7 @@ function pintarBuscar() {
       mm.style.color = g.ok ? 'var(--ok)' : 'var(--aviso)';
       mm.textContent = g.ok ? p.nombre + ' ✓ ' + NOMBRES[comida] : 'Ya registrado: ' + p.nombre + ' (' + g.previo.hora + ')';
       pitar(g.ok);
+      if (g.ok) { onRegistro(g.reg); $('btnTicketM').hidden = ticketModo === 'off'; }
     });
     f.append(d, b); l.append(f);
   });
@@ -606,9 +644,9 @@ $('expMes').addEventListener('click', async () => {
   regs.forEach(x => { const o = pp[x.personaId] = pp[x.personaId] || { nombre: x.nombre, oc: ocup(x), n: ks.map(() => 0) }; o.n[ks.indexOf(x.comida)]++; });
   const porPersona = [['Nombre', 'Código', 'Ocupación', ...ks.map(k => NOMBRES[k]), 'Total']].concat(
     Object.keys(pp).map(id => [pp[id].nombre, cod[id] || '', pp[id].oc, ...pp[id].n, suma(pp[id].n)]).sort((a, b) => a[0].localeCompare(b[0])));
-  const detalle = [['Fecha', 'Hora', 'Comida', 'Nombre', 'Código', 'Ocupación', 'Método']].concat(
+  const detalle = [['Fecha', 'Hora', 'Comida', 'Nombre', 'Código', 'Ocupación', 'Método', 'Ticket']].concat(
     regs.slice().sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora))
-      .map(x => [x.fecha, x.hora, NOMBRES[x.comida], x.nombre, cod[x.personaId] || '', ocup(x), x.manual ? 'Manual' : 'Facial']));
+      .map(x => [x.fecha, x.hora, NOMBRES[x.comida], x.nombre, cod[x.personaId] || '', ocup(x), x.manual ? 'Manual' : 'Facial', x.numero || '']));
   const wb = XLSX.utils.book_new();
   [['Resumen diario', diario, 0], ['Por persona', porPersona, 0], ['Detalle', detalle, 3]].forEach(([nombre, datos, anchaCol]) => {
     const hoja = XLSX.utils.aoa_to_sheet(datos);
@@ -618,6 +656,27 @@ $('expMes').addEventListener('click', async () => {
   const tipo = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   compartir('comedor-' + mes + '.xlsx', new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: tipo }), tipo);
 });
+
+/* ---- Tickets ---- */
+let ultimoReg = null, ticketHasta = 0, ticketModo = 'boton';
+try { ticketModo = localStorage.getItem('ticket') || 'boton'; } catch (e) {}
+function imprimirTicket(reg) {
+  $('tNum').textContent = reg.numero ? String(reg.numero).padStart(3, '0') : '-';
+  $('tComida').textContent = NOMBRES[reg.comida];
+  $('tNombre').textContent = reg.nombre;
+  $('tOcup').textContent = ocup(reg);
+  $('tFecha').textContent = reg.fecha.split('-').reverse().join('/') + '  ' + reg.hora;
+  $('tMetodo').textContent = reg.manual ? 'Registro manual' : 'Reconocimiento facial';
+  window.print();
+}
+function onRegistro(reg) {
+  ultimoReg = reg; ticketHasta = Date.now() + 10000;
+  if (ticketModo === 'auto') { try { imprimirTicket(reg); } catch (e) {} }
+}
+$('ticketModo').value = ticketModo;
+$('ticketModo').addEventListener('change', e => { ticketModo = e.target.value; try { localStorage.setItem('ticket', ticketModo); } catch (err) {} });
+$('btnTicket').addEventListener('click', () => { if (ultimoReg) imprimirTicket(ultimoReg); });
+$('btnTicketM').addEventListener('click', () => { if (ultimoReg) imprimirTicket(ultimoReg); });
 
 /* ---- Lista y copia de seguridad ---- */
 function pintarLista() {
